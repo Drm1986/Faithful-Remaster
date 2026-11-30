@@ -1,8 +1,8 @@
 Option Explicit
-Dim shell, fso, dir, cmd
+Dim shell, fso, dir, bat
 Set shell = CreateObject("WScript.Shell")
 Set fso = CreateObject("Scripting.FileSystemObject")
 dir = fso.GetParentFolderName(WScript.ScriptFullName)
-cmd = "pythonw.exe """ & dir & "\\faithful_remaster.py"""
+bat = dir & "\run_gui_hidden.bat"
 shell.CurrentDirectory = dir
-shell.Run cmd, 0, False
+shell.Run """" & bat & """", 0, False

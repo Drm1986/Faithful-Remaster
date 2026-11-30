@@ -1,130 +1,74 @@
-# Faithful Remaster v11.10.43
+# Faithful Remaster
 
-Faithful Remaster is a Windows texture-remastering workspace for emulator texture packs. It watches emulator dump folders, sends textures through replaceable ComfyUI workflows, writes finished files into the emulator load/replacement folder, and helps you audit missing, existing, orphaned, quarantined, cached, and ready textures.
+**Current release: [v11.10.91](https://github.com/Drm1986/Faithful-Remaster/releases/tag/v11.10.91)**
 
-Faithful Remaster is not an emulator, not a model downloader, and not a one-click guarantee that every texture in every game will look perfect. It is a controlled production workspace for texture-pack creation.
+A Windows workspace for live emulator texture replacement. Watch an emulator's dump folder, recover textures through ComfyUI, compare results and write replacements with the original filenames and folder mappings.
 
-## Announcement / showcase video
+[Download Windows ZIP](https://github.com/Drm1986/Faithful-Remaster/releases/latest) · [Release notes](RELEASE_NOTES_v11.10.91.md) · [Setup tutorial](docs/GETTING_STARTED_TUTORIAL.md) · [Showcase video](https://www.youtube.com/watch?v=7NyKl2O9K_I&t=271s)
 
-Watch the current showcase and tutorial video:
+## What's new
 
-https://www.youtube.com/watch?v=7NyKl2O9K_I&t=271s
+- **Fruitful Seed:** official SeedVR2 3B FP8, zero input/latent noise and automatic source-relative 4x. Invented details remain possible.
+- **Separate Alpha in all three profiles:** eligible cutouts use the existing UltraSharpV2 alpha workflow. Processed masks survive final sizing, saving, Compare and cache replay. Continuous-opacity/glow effects remain protected.
+- **Native 4x, 6x, 8x, 2K and 4K:** preserve aspect ratio and mappings, using the existing learned SR/final sizing stage and memory limits.
+- **Custom routing:** choose a main workflow, size threshold and small-texture fallback. Compare tests each profile independently.
+- **Texture Manager refresh:** preserve selection and scroll position during live updates; compare and recreate selected textures.
+- **Safeguards:** protected effects, lettering and tiny strips; explicit SR failures instead of silent resize-only success; experimental Material Lab previews with a Quality Gate.
 
-## Download
+## Choose a profile
 
-Latest version: **Faithful Remaster v11.10.43**
+| Profile | Intended use |
+| --- | --- |
+| Clean Heart | Conservative recovery and cleanup |
+| Strong Believer | Stronger faithful detail recovery |
+| Fruitful Seed | Generative recovery; inspect for invented details |
 
-Download the Windows ZIP from the latest GitHub Release and extract it into a normal folder, for example:
+No profile is best for every asset. Compare originals and candidates, especially text, faces, UI, atlases and repeating surfaces. More pixels or sharper edges do not establish faithful detail recovery. Review replacements in game/VR.
 
-```text
-D:\Tools\Faithful Remaster\
+## Install / upgrade
+
+1. Extract the Windows ZIP into a new folder. Keep your previous version for rollback.
+2. Install [Python for Windows](https://www.python.org/downloads/windows/) with Tkinter and the Python launcher, then run:
+
+   ```powershell
+   py -m pip install -r requirements.txt
+   ```
+
+3. Open **Faithful Remaster.exe** or **Run Faithful Remaster.cmd**. The EXE is a small native launcher; Python is not bundled. Keep it next to the included Python files. A source checkout can use the CMD directly.
+4. Install/configure ComfyUI and the models below. Start its API, normally `http://127.0.0.1:8188`.
+5. Create/discover a game profile, set Dump and Load/Replacement folders, choose a mode, validate the profile and test ComfyUI before **Start Watching**.
+
+Existing settings remain under AppData. Restart the app after upgrading. Refresh comparison to regenerate older previews. Use Recreate selected deliberately for existing replacements; this release does not bulk-replace game textures on launch.
+
+## ComfyUI and models
+
+ComfyUI, custom nodes and weights are installed separately. No models, game textures, ROMs or user profiles are bundled.
+
+- [Full model requirements](docs/COMFYUI_MODEL_REQUIREMENTS.md) and [official ComfyUI](https://github.com/comfy-org/ComfyUI).
+- Fruitful requires [ComfyUI-SeedVR2_VideoUpscaler](https://github.com/numz/ComfyUI-SeedVR2_VideoUpscaler) and its Python requirements. Restart ComfyUI after installation.
+- Put `seedvr2_ema_3b_fp8_e4m3fn.safetensors` and `ema_vae_fp16.safetensors` from the [official model repository](https://huggingface.co/numz/SeedVR2_comfyUI/tree/main) in `ComfyUI/models/SEEDVR2/`. The bundled Fruitful path no longer uses the old built-in INT8 nodes.
+- Clean Heart, Strong Believer and Separate Alpha retain their existing upscaler/checkpoint/ControlNet requirements; install what your selected route needs.
+
+## Resolution and alpha
+
+Native output is automatic 4x: 32x32 becomes 128x128; 64x64 becomes 256x256. 6x/8x use exact source multiples. 2K/4K target the long edge while preserving aspect ratio. The global source-size gate for 4K remains; an explicit Texture Manager Recreate at 4K can override it. Memory budgets and node size limits still apply.
+
+Cutouts use the existing Separate Alpha workflow on original opacity, attached after RGB inference. Continuous opacity, detected glows, protected lettering and thin recovery retain specialized safeguards. Invalid masks or failed requested SR preserve the previous output.
+
+[Shared alpha and tests](docs/SHARED_SEPARATE_ALPHA.md) · [Fruitful limits](docs/FRUITFUL_ZERO_NOISE.md) · [Custom routing](docs/CUSTOM_SIZE_ROUTING.md)
+
+## Supported profiles
+
+Dolphin, PPSSPP, PCSX2, DuckStation, Azahar/Citra, RMG/Project64 and Flycast, with configurable dump/replacement paths. Batch Queue, Texture Manager and quarantine tools help audit existing packs.
+
+## Validation and development
+
+**188 automated tests passed**, including Tk UI, routing, alpha, effects, stencils, caches and fail-closed SR/Material Lab behavior. Real isolated Worker runs covered Fruitful output sizes and cutout alpha/Compare/cache in all three modes. Original game/dump files were unchanged. These checks do not prove visual superiority; gameplay/VR review remains necessary. Local test textures/screenshots are not distributed.
+
+```powershell
+py -m unittest discover -s tests -p "test_*.py"
 ```
 
-Then run:
+Main app: `faithful_remaster.py`; integration: `faithful_universal.py`; graphs: `workflows/`; documentation: `docs/`. Older guides record historical behavior; current release notes and current guides take precedence.
 
-```text
-Faithful Remaster.exe
-```
-
-If Windows blocks the app because it is unsigned, choose **More info → Run anyway** only if you downloaded it from the official release page.
-
-## What this tool is for
-
-Use Faithful Remaster when you want to:
-
-- monitor a game's dump folder while playing;
-- remaster newly dumped textures automatically;
-- preserve original emulator filenames and folder structure;
-- compare output modes before replacing game textures;
-- build multiple game packs through Batch Queue;
-- review missing, existing, orphaned, and quarantined outputs;
-- protect known problematic dumps from accidental processing.
-
-## Highlights in v11.10.43
-
-- Fixed black RGB textures with useful alpha data being mistaken for empty/blank dumps.
-- Protected alpha-only glyphs, letters, masks, and transparent overlays from safe blank cleanup.
-- Improved Azahar / 3DS framebuffer cleanup, including padded 400x240-in-512x256 dumps and fade frames.
-- Reduced false positives in Azahar cleanup by preserving colored padded texture atlases.
-- Improved missing-output detection after cleanup, so real dumps without load outputs can be rebuilt.
-- Fixed Texture Manager mass mode changes so multi-selected textures update correctly.
-- Restored EFB / cutscene cleanup controls across all profiles.
-- Improved N64/RMG game-title detection and cleaned up the N64 database source path.
-- Fixed queue handling so existing outputs are not sent to ComfyUI again.
-- Added Texture Manager copy helpers for filenames and paths.
-
-## Quick start
-
-1. Start ComfyUI and confirm the API is reachable at:
-
-```text
-http://127.0.0.1:8188
-```
-
-2. Open Faithful Remaster.
-3. Create or discover a game profile.
-4. Set the emulator Dump folder and Load/Replacement folder.
-5. Choose the bundled RGB and Alpha API workflows.
-6. Press **Validate Profile**.
-7. Press **Test ComfyUI**.
-8. Enable texture dumping in your emulator and play until textures appear.
-9. Return to Faithful Remaster and press **Start Watching**.
-
-For the full walkthrough, read `docs/GETTING_STARTED_TUTORIAL.md`.
-
-## Required ComfyUI setup
-
-Faithful Remaster does not bundle ComfyUI, model checkpoints, upscalers, or ControlNet models. Install ComfyUI separately, then add the models required by the workflow you choose.
-
-The bundled example workflows are designed around faithful 4x texture restoration and may use:
-
-- ControlNet Tile SDXL;
-- RealESRGAN / UltraSharp-style upscalers;
-- the standard custom nodes required by your selected workflow.
-
-Use the workflow notes and tutorial for exact setup.
-
-## Supported emulator profiles
-
-Faithful Remaster supports profile-based texture workflows for multiple emulators, including:
-
-- Dolphin — Nintendo Wii / GameCube
-- PPSSPP — PlayStation Portable
-- PCSX2 — PlayStation 2
-- DuckStation — PlayStation 1
-- Azahar / Citra-style 3DS texture folders
-- RMG / Project64 — Nintendo 64
-- Flycast — Sega Dreamcast
-
-## Notes by platform
-
-### DuckStation / FF8
-
-- Repeated texture uploads are handled conservatively.
-- Thin background strips are preserved.
-- ST/STP textures are not globally removed.
-- Duplicate cleanup is limited to safe matches or manual quarantine actions.
-
-### Azahar / 3DS
-
-- Padded framebuffer dumps and fade frames can be quarantined safely.
-- Colored padded texture atlases are protected from EFB cleanup.
-- Alpha glyph/mask textures are preserved and no longer treated as empty dumps.
-
-### Dolphin / PPSSPP / other profiles
-
-- EFB and cutscene cleanup controls are visible across profiles.
-- Cleanup actions use quarantine instead of permanent deletion.
-
-## Repository
-
-- Main app: `faithful_remaster.py`
-- Universal helpers: `faithful_universal.py`
-- Bundled workflows: `workflows/`
-- Documentation: `docs/`
-- Changelog: `CHANGELOG.md`
-- Version: `VERSION`
-
-## License
-
-See `LICENSE`.
+[Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [License](LICENSE)

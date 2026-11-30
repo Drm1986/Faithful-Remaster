@@ -1,0 +1,368 @@
+{
+  "1": {
+    "inputs": {
+      "image": "original_dump.png"
+    },
+    "class_type": "LoadImage",
+    "_meta": {
+      "title": "Load Image"
+    }
+  },
+  "2": {
+    "inputs": {
+      "upscale_model": [
+        "3",
+        0
+      ],
+      "image": [
+        "1",
+        0
+      ]
+    },
+    "class_type": "ImageUpscaleWithModel",
+    "_meta": {
+      "title": "Upscale Image (using Model)"
+    }
+  },
+  "3": {
+    "inputs": {
+      "model_name": "4x-UltraSharpV2.safetensors"
+    },
+    "class_type": "UpscaleModelLoader",
+    "_meta": {
+      "title": "Load Main Upscale Model (UltraSharp)"
+    }
+  },
+  "4": {
+    "inputs": {
+      "filename_prefix": "Faithful_PREVIEW_ONLY/Strong_tone_only",
+      "images": [
+        "30:26",
+        0
+      ]
+    },
+    "class_type": "SaveImage",
+    "_meta": {
+      "title": "Save Image"
+    }
+  },
+  "5": {
+    "inputs": {
+      "pixels": [
+        "detail_tone_merge",
+        0
+      ],
+      "vae": [
+        "11",
+        2
+      ]
+    },
+    "class_type": "VAEEncode",
+    "_meta": {
+      "title": "VAE Encode"
+    }
+  },
+  "6": {
+    "inputs": {
+      "seed": 531012038478315,
+      "steps": 1,
+      "cfg": 4,
+      "sampler_name": "euler",
+      "scheduler": "karras",
+      "denoise": 0.08,
+      "model": [
+        "11",
+        0
+      ],
+      "positive": [
+        "7",
+        0
+      ],
+      "negative": [
+        "7",
+        1
+      ],
+      "latent_image": [
+        "5",
+        0
+      ]
+    },
+    "class_type": "KSampler",
+    "_meta": {
+      "title": "KSampler"
+    }
+  },
+  "7": {
+    "inputs": {
+      "strength": 0.85,
+      "start_percent": 0,
+      "end_percent": 1,
+      "control_net": [
+        "8",
+        0
+      ],
+      "image": [
+        "2",
+        0
+      ],
+      "positive": [
+        "9",
+        0
+      ],
+      "negative": [
+        "10",
+        0
+      ]
+    },
+    "class_type": "ControlNetApplyAdvanced",
+    "_meta": {
+      "title": "Apply ControlNet (ACTIVE, Main RGB Upscale Hint)"
+    }
+  },
+  "8": {
+    "inputs": {
+      "control_net_name": "controlnet-tile-sdxl-1.0.safetensors"
+    },
+    "class_type": "ControlNetLoader",
+    "_meta": {
+      "title": "Load ControlNet Model"
+    }
+  },
+  "9": {
+    "inputs": {
+      "text": "\"high resolution game texture,\npreserve geometry,\npreserve structure,\npreserve original details\"\n\n",
+      "clip": [
+        "11",
+        1
+      ]
+    },
+    "class_type": "CLIPTextEncode",
+    "_meta": {
+      "title": "CLIP Text Encode (Prompt)"
+    }
+  },
+  "10": {
+    "inputs": {
+      "text": "\"new objects,\nchanged layout,\npainting,\nconcept art,\nblurry\"",
+      "clip": [
+        "11",
+        1
+      ]
+    },
+    "class_type": "CLIPTextEncode",
+    "_meta": {
+      "title": "CLIP Text Encode (Prompt)"
+    }
+  },
+  "11": {
+    "inputs": {
+      "ckpt_name": "dreamshaperXL_lightningDPMSDE.safetensors"
+    },
+    "class_type": "CheckpointLoaderSimple",
+    "_meta": {
+      "title": "Load Checkpoint"
+    }
+  },
+  "12": {
+    "inputs": {
+      "samples": [
+        "6",
+        0
+      ],
+      "vae": [
+        "11",
+        2
+      ]
+    },
+    "class_type": "VAEDecode",
+    "_meta": {
+      "title": "VAE Decode"
+    }
+  },
+  "30:27": {
+    "inputs": {
+      "value": 1.1
+    },
+    "class_type": "PrimitiveFloat",
+    "_meta": {
+      "title": "Float"
+    }
+  },
+  "30:28": {
+    "inputs": {
+      "value": 0.12
+    },
+    "class_type": "PrimitiveFloat",
+    "_meta": {
+      "title": "Float"
+    }
+  },
+  "30:29": {
+    "inputs": {
+      "value": 0.025
+    },
+    "class_type": "PrimitiveFloat",
+    "_meta": {
+      "title": "Float"
+    }
+  },
+  "30:26": {
+    "inputs": {
+      "fragment_shader": "#version 300 es\nprecision highp float;\nuniform sampler2D u_image0; // SDXL decoded appearance\nuniform sampler2D u_image1; // native Strong Believer hybrid detail\nuniform float u_float0; // bounded local detail gain\nuniform float u_float1; // low-frequency refinement influence\nuniform float u_float2; // maximum tone correction before influence\nin vec2 v_texCoord;\nlayout(location = 0) out vec4 fragColor0;\nfloat lum(vec3 value) { return dot(value,vec3(0.2126,0.7152,0.0722)); }\nvoid main() {\n    vec2 stepUV=1.0/vec2(textureSize(u_image1,0));\n    vec4 native=texture(u_image1,v_texCoord);\n    vec3 nativeBlur=vec3(0.0), refinedBlur=vec3(0.0);\n    vec3 lower=native.rgb, upper=native.rgb;\n    float weights=0.0;\n    for(int y=-1;y<=1;y++) for(int x=-1;x<=1;x++) {\n        float w=(x==0?2.0:1.0)*(y==0?2.0:1.0);\n        vec2 uv=clamp(v_texCoord+vec2(float(x),float(y))*stepUV,stepUV*0.5,vec2(1.0)-stepUV*0.5);\n        vec3 reference=texture(u_image1,uv).rgb;\n        nativeBlur+=reference*w;\n        refinedBlur+=texture(u_image0,uv).rgb*w;\n        lower=min(lower,reference);upper=max(upper,reference);\n        weights+=w;\n    }\n    nativeBlur/=weights;refinedBlur/=weights;\n    // SDXL contributes bounded low-frequency appearance, not replacement edges.\n    vec3 shift=clamp(refinedBlur-nativeBlur,vec3(-u_float2),vec3(u_float2))*u_float1;\n    float detail=lum(native.rgb-nativeBlur)*u_float0;\n    vec3 result=clamp(native.rgb+shift+vec3(detail),lower,upper);\n    // Keep the exact native outer band. No implicit wrap/UV assumptions.\n    vec2 pixel=v_texCoord/stepUV;\n    vec2 dimensions=vec2(textureSize(u_image1,0));\n    if(pixel.x<1.0||pixel.y<1.0||pixel.x>dimensions.x-1.0||pixel.y>dimensions.y-1.0)\n        result=native.rgb;\n    fragColor0=vec4(clamp(result,0.0,1.0),native.a);\n}\n",
+      "size_mode": "from_input",
+      "images.image0": [
+        "12",
+        0
+      ],
+      "floats.u_float0": [
+        "30:27",
+        0
+      ],
+      "floats.u_float1": [
+        "30:28",
+        0
+      ],
+      "floats.u_float2": [
+        "30:29",
+        0
+      ],
+      "images.image1": [
+        "detail_tone_merge",
+        0
+      ]
+    },
+    "class_type": "GLSLShader",
+    "_meta": {
+      "title": "Strong Believer: preserved native detail + bounded refinement"
+    }
+  },
+  "13": {
+    "inputs": {
+      "model_name": "RealESRGAN_x4plus.safetensors"
+    },
+    "class_type": "UpscaleModelLoader",
+    "_meta": {
+      "title": "Load Cleanup Upscale Model (RealESRGAN)"
+    }
+  },
+  "14": {
+    "inputs": {
+      "upscale_model": [
+        "13",
+        0
+      ],
+      "image": [
+        "1",
+        0
+      ]
+    },
+    "class_type": "ImageUpscaleWithModel",
+    "_meta": {
+      "title": "RealESRGAN Cleanup Donor"
+    }
+  },
+  "15:27": {
+    "inputs": {
+      "value": 0.22
+    },
+    "class_type": "PrimitiveFloat",
+    "_meta": {
+      "title": "Cleanup Amount"
+    }
+  },
+  "15:28": {
+    "inputs": {
+      "value": 0.01
+    },
+    "class_type": "PrimitiveFloat",
+    "_meta": {
+      "title": "Detail Preservation Threshold"
+    }
+  },
+  "15:29": {
+    "inputs": {
+      "value": 0.55
+    },
+    "class_type": "PrimitiveFloat",
+    "_meta": {
+      "title": "Shadow Cleanup Strength"
+    }
+  },
+  "15:30": {
+    "inputs": {
+      "value": 0.45
+    },
+    "class_type": "PrimitiveFloat",
+    "_meta": {
+      "title": "Dark Area Cleanup"
+    }
+  },
+  "15:26": {
+    "inputs": {
+      "fragment_shader": "#version 300 es\nprecision highp float;\n\nuniform sampler2D u_image0; // UltraSharp faithful base\nuniform sampler2D u_image1; // RealESRGAN cleanup donor\nuniform float u_float0;     // cleanup amount, default 0.22\nuniform float u_float1;     // detail preservation threshold, default 0.010\nuniform float u_float2;     // shadow cleanup strength, default 0.55\nuniform float u_float3;     // dark-area cleanup, default 0.45\n\nin vec2 v_texCoord;\nlayout(location = 0) out vec4 fragColor0;\n\nfloat lum(vec3 c) {\n    return dot(c, vec3(0.2126, 0.7152, 0.0722));\n}\n\nvec4 blur3x3(sampler2D tex, vec2 uv, vec2 texel) {\n    vec4 b = vec4(0.0);\n    b += texture(tex, uv + texel * vec2(-1.0,-1.0));\n    b += texture(tex, uv + texel * vec2( 0.0,-1.0)) * 2.0;\n    b += texture(tex, uv + texel * vec2( 1.0,-1.0));\n    b += texture(tex, uv + texel * vec2(-1.0, 0.0)) * 2.0;\n    b += texture(tex, uv) * 4.0;\n    b += texture(tex, uv + texel * vec2( 1.0, 0.0)) * 2.0;\n    b += texture(tex, uv + texel * vec2(-1.0, 1.0));\n    b += texture(tex, uv + texel * vec2( 0.0, 1.0)) * 2.0;\n    b += texture(tex, uv + texel * vec2( 1.0, 1.0));\n    return b / 16.0;\n}\n\nvoid main() {\n    vec2 texel = 1.0 / vec2(textureSize(u_image0, 0));\n    vec4 faithful = texture(u_image0, v_texCoord);\n    vec4 clean = texture(u_image1, v_texCoord);\n    vec4 faithfulBlur = blur3x3(u_image0, v_texCoord, texel);\n\n    vec3 detail = faithful.rgb - faithfulBlur.rgb;\n    float detailEnergy = max(max(abs(detail.r), abs(detail.g)), abs(detail.b));\n    float preserveDetail = smoothstep(u_float1, u_float1 * 4.0, detailEnergy);\n\n    float faithfulLuma = lum(faithful.rgb);\n    float cleanLuma = lum(clean.rgb);\n    float suspiciousDarkness = max(cleanLuma - faithfulLuma, 0.0);\n    float shadowMask = smoothstep(0.02, 0.14, suspiciousDarkness) * u_float2;\n    float darkMask = (1.0 - smoothstep(0.08, 0.38, faithfulLuma)) * u_float3;\n\n    float flatCleanup = (1.0 - preserveDetail) * u_float0;\n    float cleanupMask = clamp(max(flatCleanup, max(shadowMask, darkMask * (1.0 - preserveDetail))), 0.0, 0.85);\n\n    vec3 result = mix(faithful.rgb, clean.rgb, cleanupMask);\n    // Strong Believer Calm 4%: retain stronger micro-detail while keeping a small cleanup blend.\n    result = mix(result, clean.rgb, 0.04);\n    fragColor0 = vec4(clamp(result, 0.0, 1.0), faithful.a);\n}\n",
+      "size_mode": "from_input",
+      "images.image0": [
+        "2",
+        0
+      ],
+      "images.image1": [
+        "14",
+        0
+      ],
+      "floats.u_float0": [
+        "15:27",
+        0
+      ],
+      "floats.u_float1": [
+        "15:28",
+        0
+      ],
+      "floats.u_float2": [
+        "15:29",
+        0
+      ],
+      "floats.u_float3": [
+        "15:30",
+        0
+      ]
+    },
+    "class_type": "GLSLShader",
+    "_meta": {
+      "title": "Strong Believer Merge (4% Calmer)"
+    }
+  },
+  "detail_tone_merge": {
+    "class_type": "GLSLShader",
+    "inputs": {
+      "fragment_shader": "#version 300 es\nprecision highp float;\nuniform sampler2D u_image0; // native UltraSharp detail\nuniform sampler2D u_image1; // cleanup donor\nuniform sampler2D u_image2; // original Strong merge for the boundary\nuniform float u_float0; // existing cleanup amount\nuniform float u_float1; // existing shadow cleanup strength\nuniform float u_float2; // existing dark-area strength\nin vec2 v_texCoord;\nlayout(location = 0) out vec4 fragColor0;\nfloat lum(vec3 c) { return dot(c,vec3(0.2126,0.7152,0.0722)); }\nvoid main() {\n    vec2 dimensions=vec2(textureSize(u_image0,0));\n    vec2 pixel=v_texCoord*dimensions;\n    if(pixel.x<4.0||pixel.y<4.0||pixel.x>dimensions.x-4.0||pixel.y>dimensions.y-4.0) {\n        fragColor0=texture(u_image2,v_texCoord);return;\n    }\n    vec2 stepUV=1.0/dimensions;\n    vec4 native=texture(u_image0,v_texCoord);\n    vec3 nativeBlur=vec3(0.0), donorBlur=vec3(0.0);\n    float total=0.0;\n    for(int y=-4;y<=4;y++) for(int x=-4;x<=4;x++) {\n        float w=float((5-abs(x))*(5-abs(y)));\n        vec2 uv=clamp(v_texCoord+vec2(float(x),float(y))*stepUV,stepUV*0.5,vec2(1.0)-stepUV*0.5);\n        nativeBlur+=texture(u_image0,uv).rgb*w;\n        donorBlur+=texture(u_image1,uv).rgb*w;\n        total+=w;\n    }\n    nativeBlur/=total;donorBlur/=total;\n    float shade=smoothstep(0.02,0.14,max(lum(donorBlur)-lum(nativeBlur),0.0))*u_float1;\n    float dark=(1.0-smoothstep(0.08,0.38,lum(nativeBlur)))*u_float2;\n    float influence=clamp(max(u_float0,max(shade,dark)),0.0,0.85);\n    // Never substitute donor edges or donor texture. Change tone at most 6/255\n    // before influence, retaining native detail rather than source-grid noise.\n    vec3 shift=clamp(donorBlur-nativeBlur,vec3(-6.0/255.0),vec3(6.0/255.0))*influence;\n    fragColor0=vec4(clamp(native.rgb+shift,0.0,1.0),native.a);\n}\n",
+      "size_mode": "from_input",
+      "images.image0": [
+        "2",
+        0
+      ],
+      "images.image1": [
+        "14",
+        0
+      ],
+      "images.image2": [
+        "15:26",
+        0
+      ],
+      "floats.u_float0": [
+        "15:27",
+        0
+      ],
+      "floats.u_float1": [
+        "15:29",
+        0
+      ],
+      "floats.u_float2": [
+        "15:30",
+        0
+      ]
+    },
+    "_meta": {
+      "title": "Native detail + bounded donor tone; legacy boundary"
+    }
+  }
+}

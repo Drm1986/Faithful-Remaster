@@ -13,10 +13,14 @@ import subprocess
 import urllib.request, urllib.parse, urllib.error, os, fnmatch, mimetypes
 import tkinter as tk
 from tkinter import ttk
-from tkinter import filedialog, messagebox
+from tkinter import filedialog, messagebox, simpledialog
 from pathlib import Path
 import re
 import struct
+import sys
+import gc
+import texture_core
+from collections import deque
 
 try:
     from PIL import Image, ImageTk
@@ -25,7 +29,7 @@ except Exception:
     ImageTk = None
     PIL_AVAILABLE = False
 
-APP_DIR = Path(__file__).resolve().parent
+APP_DIR = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
 APPDATA_ROOT = Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming"))
 DATA_DIR = APPDATA_ROOT / "Faithful Remaster"
 TEMP_DIR = DATA_DIR / "_temp_outputs"
@@ -52,11 +56,11 @@ def _load_app_version():
             return version
     except Exception:
         pass
-    return "11.10.31"
+    return "11.10.80"
 
 APP_VERSION = _load_app_version()
 APP_TITLE = f"Faithful Remaster v{APP_VERSION}"
-PROCESSING_PIPELINE_VERSION = "11.10.31-duckstation-live-duplicate-guard-v1"
+PROCESSING_PIPELINE_VERSION = "11.10.88-strong-native-detail-v5"
 APP_USER_MODEL_ID = "FaithfulRemaster.TextureClarity"
 # One reusable remote Comfy input name per application/thread prevents thousands
 # of abandoned UUID uploads while remaining collision-safe across app instances.
@@ -334,27 +338,52 @@ DEFAULT_CONFIG = {
     "enable_comfy_status": True,
     "pause_when_comfy_offline": True,
     "auto_start_comfy_when_watching": True,
+    "close_comfy_on_exit": True,
+    "free_comfy_memory_when_idle": True,
+    "free_comfy_memory_idle_seconds": 20,
+    "auto_delete_comfy_outputs_after_save": True,
     "fix_alpha_edge_bleed": False,
     "alpha_bleed_iterations": 1,
     "alpha_edge_threshold": 32,
-    "enable_separate_alpha_workflow": True,
+    "enable_separate_alpha_workflow": False,
     "alpha_workflow_api_json": str(APP_DIR / "workflows" / "Faithful_Alpha_Workflow_API.json"),
     "alpha_load_image_node_id": 1,
     "alpha_save_image_node_id": 5,
     "alpha_workflow_invert_output": False,
-    "auto_check_missing_load": True,
+    "auto_check_missing_load": False,
+    "apply_create_rules_on_watch": True,
+    "shutdown_pc_when_current_project_finishes": False,
+    "missing_check_batch_size": 128,
+    "missing_check_interval_seconds": 15,
+    "unnecessary_dump_rule_mode": "warn",
     "timeout_seconds": 900,
     "scan_interval_seconds": 2,
+    "busy_scan_interval_seconds": 8,
+    "live_scan_batch_size": 512,
+    "queue_stats_interval_seconds": 1.0,
+    "sort_initial_queue_by_mtime": False,
+    "save_cache_index_metadata": False,
+    "gc_after_processed_count": 8,
+    "skip_tiny_textures_before_comfy": True,
+    "tiny_texture_min_side": 16,
+    "target_output_resolution": "Workflow native (4x)",
+    "min_source_size_for_4k": 128,
+    "detail_recovery_style": "Faithful",
+    "detail_material_type": "Auto",
+    "small_texture_detail_boost": True,
+    "preserve_material_structure": False,
+    "edge_guided_contours": False,
+    "max_ai_super_resolution_pixels": 16777216,
     "batch_queue_mode": False,
     "processed_log": "processed.txt",
-    "skip_cutscene_buffers": True,
-    "skip_dynamic_efb_postprocess": True,
-    "skip_sparse_alpha_masks": True,
-    "auto_quarantine_sparse_alpha_masks_on_start": True,
-    "auto_quarantine_matching_stp_texpages_on_start": True,
-    "guard_matching_stp_texpages_before_process": True,
-    "duckstation_duplicate_cleanup_on_start": True,
-    "duckstation_live_duplicate_guard": True,
+    "skip_cutscene_buffers": False,
+    "skip_dynamic_efb_postprocess": False,
+    "skip_sparse_alpha_masks": False,
+    "auto_quarantine_sparse_alpha_masks_on_start": False,
+    "auto_quarantine_matching_stp_texpages_on_start": False,
+    "guard_matching_stp_texpages_before_process": False,
+    "duckstation_duplicate_cleanup_on_start": False,
+    "duckstation_live_duplicate_guard": False,
     "delete_skipped_cutscene_buffers": False,
     "auto_scan_delete_cutscene_buffers_on_start": False,
     "auto_quarantine_efb_cutscenes": False,
@@ -366,6 +395,9 @@ DEFAULT_CONFIG = {
     "cutscene_grayscale_ratio": 0.985,
     "auto_sync_azahar_pack_json": True,
     "faithfulness_preset": "Clean Heart",
+    "size_routing_enabled": False,
+    "size_routing_threshold": 64,
+    "size_routing_fallback": "Strong Believer",
     "comparison_black_background": False,
     "manager_sort_by": "modified_newest",
     "manager_group_by": "none"
@@ -453,12 +485,19 @@ def new_profile_settings_for_emulator(emulator):
     settings = dict(DEFAULT_CONFIG)
     settings["auto_scan_delete_cutscene_buffers_on_start"] = False
     settings["delete_skipped_cutscene_buffers"] = False
-    settings["auto_quarantine_efb_cutscenes"] = str(emulator or "").strip() in AUTO_BUFFER_QUARANTINE_EMULATORS
+    settings["auto_quarantine_efb_cutscenes"] = False
     settings["auto_quarantine_live_threshold"] = 12
     settings["auto_quarantine_live_idle_seconds"] = 5.0
-    is_duckstation = str(emulator or "").strip() == "DuckStation"
-    settings["duckstation_duplicate_cleanup_on_start"] = is_duckstation
-    settings["duckstation_live_duplicate_guard"] = is_duckstation
+    # Legacy detector/cleanup settings stay off by default for every game.
+    # Prefer explicit Create Rules for game-specific cleanup/quarantine.
+    settings["skip_cutscene_buffers"] = False
+    settings["skip_dynamic_efb_postprocess"] = False
+    settings["skip_sparse_alpha_masks"] = False
+    settings["auto_quarantine_sparse_alpha_masks_on_start"] = False
+    settings["auto_quarantine_matching_stp_texpages_on_start"] = False
+    settings["guard_matching_stp_texpages_before_process"] = False
+    settings["duckstation_duplicate_cleanup_on_start"] = False
+    settings["duckstation_live_duplicate_guard"] = False
     return settings
 
 
@@ -967,7 +1006,7 @@ def quarantine_dump(path, dump_folder, quarantine_session, category="quarantined
     return destination
 
 
-def quarantine_dumps_bulk(candidates, dump_folder, quarantine_session, manifest_flush_every=250):
+def quarantine_dumps_bulk(candidates, dump_folder, quarantine_session, manifest_flush_every=250, batch_id=None):
     """Move many dumps with batched manifest writes.
 
     candidates is an iterable of (path, category, reason). Relative paths and exact
@@ -1016,7 +1055,7 @@ def quarantine_dumps_bulk(candidates, dump_folder, quarantine_session, manifest_
                     original_relative = original_path.relative_to(dump_folder)
                 except Exception:
                     original_relative = Path(original_path.name)
-                entries.append({
+                entry = {
                     "destination_relative": destination_relative.as_posix(),
                     "original_relative": original_relative.as_posix(),
                     "original_dump_folder": str(dump_folder),
@@ -1024,7 +1063,10 @@ def quarantine_dumps_bulk(candidates, dump_folder, quarantine_session, manifest_
                     "category": str(category or "quarantined"),
                     "reason": str(reason or ""),
                     "quarantined_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
-                })
+                }
+                if batch_id:
+                    entry["batch_id"] = str(batch_id)
+                entries.append(entry)
                 moved.append((original_path, destination, str(category or "quarantined"), str(reason or "")))
                 pending_since_flush += 1
                 if pending_since_flush >= flush_every:
@@ -1598,20 +1640,28 @@ TERMINAL_STATES = {
     "ignored_existing", "exception_skipped", "cutscene_buffer_skipped",
     "dynamic_efb_skipped", "sparse_alpha_mask_skipped",
     "stp_texpage_duplicate_quarantined", "stp_texpage_duplicate_skipped",
-    "duckstation_duplicate_quarantined", "duckstation_duplicate_skipped"
+    "duckstation_duplicate_quarantined", "duckstation_duplicate_skipped",
+    "create_rule_quarantined", "create_rule_excluded", "create_rule_skipped",
+    "tiny_texture_skipped"
 }
 
 def load_config():
     if CONFIG_PATH.exists():
         try:
             cfg = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
-            out = dict(DEFAULT_CONFIG); out.update(cfg); return out
+            out = dict(DEFAULT_CONFIG); out.update(cfg); return texture_core.normalize_settings(out)
         except Exception:
             pass
-    return dict(DEFAULT_CONFIG)
+    return texture_core.normalize_settings(DEFAULT_CONFIG)
 
 def _atomic_write_text(path, text, encoding="utf-8"):
     path = Path(path)
+    settings_files = (CONFIG_PATH, globals().get('PROFILES_PATH'))
+    if path.is_file() and any(p is not None and path.resolve() == Path(p).resolve() for p in settings_files):
+        backup = DATA_DIR / 'migration_backups' / APP_VERSION / path.name
+        if not backup.exists():
+            backup.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(path, backup)
     path.parent.mkdir(parents=True, exist_ok=True)
     temp = path.with_name(path.name + f".{uuid.uuid4().hex}.tmp")
     temp.write_text(text, encoding=encoding)
@@ -1619,7 +1669,7 @@ def _atomic_write_text(path, text, encoding="utf-8"):
 
 
 def save_config(cfg):
-    _atomic_write_text(CONFIG_PATH, json.dumps(cfg, indent=2), encoding="utf-8")
+    _atomic_write_text(CONFIG_PATH, json.dumps(texture_core.persistable_settings(cfg), indent=2), encoding="utf-8")
 
 def load_cache_index():
     if CACHE_INDEX_PATH.exists():
@@ -1631,6 +1681,7 @@ def load_cache_index():
 
 def save_cache_index(index):
     _atomic_write_text(CACHE_INDEX_PATH, json.dumps(index, indent=2), encoding="utf-8")
+
 
 def sha1_file(path):
     h = hashlib.sha1()
@@ -2024,10 +2075,39 @@ def atomic_save_processed_image(source, destination):
             save_kwargs = {"quality": 95, "subsampling": 0} if image_format == "JPEG" else {}
             output.save(temp, format=image_format, **save_kwargs)
         validate_image_file(temp, label="temporary converted output")
+        texture_core.validate_alpha(source, temp)
         os.replace(temp, destination)
     finally:
         temp.unlink(missing_ok=True)
 
+
+
+
+def _friendly_comfy_validation_hint(detail):
+    """Return a short actionable hint for common ComfyUI validation failures."""
+    text = str(detail or "")
+    lower = text.casefold()
+    if any(name in lower for name in ('seedvr2videoupscaler', 'seedvr2loadditmodel', 'seedvr2loadvaemodel')):
+        return ('\n\nFaithful Remaster hint: Fruitful Seed needs the official '
+                'ComfyUI-SeedVR2_VideoUpscaler nodes and their dependencies. Restart ComfyUI '
+                'after installation. Its 3B FP8/VAE weights belong in ComfyUI\\models\\SEEDVR2. '
+                'The old built-in SeedVR2 nodes cannot substitute for this workflow; existing output is preserved.')
+    if "upscalemodelloader" in lower and "model_name" in lower and "not in" in lower:
+        missing = []
+        for match in re.finditer(r"model_name:\s*'([^']+)'", text):
+            name = match.group(1)
+            if name and name not in missing:
+                missing.append(name)
+        if not missing:
+            missing = ["the workflow upscaler model(s)"]
+        return (
+            "\n\nFaithful Remaster hint: ComfyUI cannot see the required upscale model file(s): "
+            + ", ".join(missing)
+            + ". Place them in ComfyUI\\models\\upscale_models\\ and restart ComfyUI."
+        )
+    if "loadimage" in lower and ("invalid" in lower or "does not exist" in lower):
+        return "\n\nFaithful Remaster hint: ComfyUI could not load the uploaded texture. Check ComfyUI input permissions and restart ComfyUI."
+    return ""
 
 def _decode_http_error(exc):
     try:
@@ -2041,6 +2121,8 @@ def _decode_http_error(exc):
             detail = json.dumps(parsed, ensure_ascii=False)
         except Exception:
             detail = detail[:2000]
+    if detail:
+        detail += _friendly_comfy_validation_hint(detail)
     return detail or str(exc)
 
 
@@ -2098,6 +2180,20 @@ def check_comfy_status(comfy_url):
         result["error"] = "online, queue check failed: " + str(e)
 
     return result
+
+
+def free_comfy_memory(comfy_url, logger=None, unload_models=True, free_memory=True):
+    """Ask ComfyUI to unload cached models and release Python/Torch memory."""
+    try:
+        payload = {"unload_models": bool(unload_models), "free_memory": bool(free_memory)}
+        post_json(str(comfy_url).rstrip("/") + "/free", payload, timeout=10)
+        if logger:
+            logger("ComfyUI idle memory cleanup: unloaded models and requested memory release.")
+        return True
+    except Exception as exc:
+        if logger:
+            logger(f"ComfyUI idle memory cleanup skipped: {exc}")
+        return False
 
 def stable_file(path, checks=3, delay=0.5):
     last = -1
@@ -2164,7 +2260,7 @@ def upload_to_comfy(comfy_url, image_path, subfolder="dolphin_auto"):
     """
     image_path = Path(image_path)
     temp_upload = None
-    upload_name = f"faithful_{_COMFY_UPLOAD_SESSION_ID}_{threading.get_ident()}.png"
+    upload_name = f"faithful_{_COMFY_UPLOAD_SESSION_ID}_{uuid.uuid4().hex}.png"
     try:
         if PIL_AVAILABLE:
             temp_upload = TEMP_DIR / f"upload_{uuid.uuid4().hex}.png"
@@ -2331,7 +2427,369 @@ def download_output(comfy_url, image_info, dest_png):
     validate_image_file(dest_png, label="ComfyUI output")
 
 
-def run_comfy_image_workflow_to_file(comfy_url, workflow_template, image_path, load_node_id, save_node_id, filename_prefix, timeout=900):
+_COMFY_TEMP_OUTPUT_RECORDS = {}
+_COMFY_TEMP_OUTPUT_LOCK = threading.RLock()
+_FAITHFUL_COMFY_SUBFOLDERS = {"faithful_auto", "dolphin_auto", "alpha_auto"}
+
+
+
+
+def _windows_quote_ps_single(value):
+    """Return a PowerShell single-quoted literal."""
+    return "'" + str(value).replace("'", "''") + "'"
+
+
+def terminate_process_tree(pid, logger=None):
+    """Terminate a process and its children, best-effort and quiet."""
+    try:
+        pid = int(pid)
+    except Exception:
+        return False
+    if pid <= 0:
+        return False
+    try:
+        if os.name == "nt":
+            subprocess.run(
+                ["taskkill", "/PID", str(pid), "/T", "/F"],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=8,
+                **_hidden_subprocess_kwargs(),
+            )
+        else:
+            try:
+                os.kill(pid, 15)
+            except Exception:
+                pass
+        return True
+    except Exception as exc:
+        if logger:
+            logger(f"Could not terminate process {pid}: {exc}")
+        return False
+
+
+def _local_comfy_port_from_url(comfy_url):
+    """Return the local ComfyUI HTTP port for localhost/127.0.0.1 URLs."""
+    try:
+        parsed = urllib.parse.urlparse(str(comfy_url or "").strip())
+        host = (parsed.hostname or "").casefold()
+        if host not in {"127.0.0.1", "localhost", "::1"}:
+            return None
+        return int(parsed.port or 8188)
+    except Exception:
+        return None
+
+
+def _windows_system32_exe(name):
+    if os.name != "nt":
+        return name
+    root = os.environ.get("SystemRoot", r"C:\Windows")
+    candidate = Path(root) / "System32" / name
+    return str(candidate) if candidate.exists() else name
+
+
+def _local_listening_pids_for_port(port, logger=None):
+    """Return Windows process IDs listening on a local TCP port.
+
+    Uses netstat first because it is available on more Windows installs than
+    PowerShell networking cmdlets. This is intentionally small and dependency-free
+    so Close ComfyUI works even when psutil is not installed.
+    """
+    pids = set()
+    if os.name != "nt":
+        return pids
+    try:
+        out = subprocess.check_output(
+            [_windows_system32_exe("netstat.exe"), "-ano", "-p", "tcp"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+            timeout=8,
+            **_hidden_subprocess_kwargs(),
+        )
+        pattern = re.compile(rf"(?:127\.0\.0\.1|0\.0\.0\.0|\[::1\]|\[::\]|localhost|\S+):{int(port)}\s+\S+\s+LISTENING\s+(\d+)", re.IGNORECASE)
+        for line in out.splitlines():
+            if f":{int(port)}" not in line or "LISTEN" not in line.upper():
+                continue
+            match = pattern.search(line.strip())
+            if not match:
+                # Fallback for localized/unusual spacing: PID is normally the last token.
+                parts = line.split()
+                if len(parts) >= 5 and parts[-2].upper().startswith("LISTEN") and parts[-1].isdigit():
+                    pids.add(int(parts[-1]))
+                continue
+            pids.add(int(match.group(1)))
+    except Exception as exc:
+        if logger:
+            logger(f"Close ComfyUI: netstat PID lookup failed: {exc}")
+
+    # PowerShell fallback for systems where netstat output format differs.
+    if not pids:
+        ps = f"""
+$ErrorActionPreference = 'SilentlyContinue'
+Get-NetTCPConnection -LocalPort {int(port)} -State Listen | Select-Object -ExpandProperty OwningProcess
+"""
+        try:
+            out = subprocess.check_output(
+                ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps],
+                text=True,
+                stderr=subprocess.DEVNULL,
+                timeout=8,
+                **_hidden_subprocess_kwargs(),
+            )
+            for token in re.findall(r"\d+", out or ""):
+                value = int(token)
+                if value > 0:
+                    pids.add(value)
+        except Exception as exc:
+            if logger:
+                logger(f"Close ComfyUI: PowerShell PID lookup failed: {exc}")
+    try:
+        pids.discard(os.getpid())
+    except Exception:
+        pass
+    return pids
+
+
+def _taskkill_pid(pid, logger=None):
+    try:
+        pid = int(pid)
+    except Exception:
+        return False
+    if pid <= 0 or (os.name == "nt" and pid == os.getpid()):
+        return False
+    try:
+        result = subprocess.run(
+            [_windows_system32_exe("taskkill.exe"), "/PID", str(pid), "/T", "/F"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=10,
+            **_hidden_subprocess_kwargs(),
+        )
+        if result.returncode == 0:
+            return True
+        if logger:
+            detail = (result.stderr or result.stdout or "").strip().splitlines()
+            logger(f"Close ComfyUI: taskkill PID {pid} returned {result.returncode}" + (f" ({detail[-1]})" if detail else ""))
+    except Exception as exc:
+        if logger:
+            logger(f"Close ComfyUI: taskkill PID {pid} failed: {exc}")
+    # Last fallback. WMIC is removed on some Windows 11 installations, but when
+    # available it can terminate processes taskkill could not reach.
+    try:
+        result = subprocess.run(
+            ["wmic", "process", "where", f"ProcessId={int(pid)}", "call", "terminate"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=8,
+            **_hidden_subprocess_kwargs(),
+        )
+        return result.returncode == 0
+    except Exception:
+        return False
+
+
+def close_comfyui_by_local_port(comfy_url, logger=None):
+    """Close the process listening on the configured local ComfyUI port.
+
+    Portable ComfyUI often launches through a .bat wrapper that quickly hands off
+    to python.exe/python_embeded. Matching the configured localhost port is the
+    most reliable way to close the actual backend used by Faithful Remaster.
+    """
+    if os.name != "nt":
+        return 0, "Close by ComfyUI port is only implemented on Windows."
+    port = _local_comfy_port_from_url(comfy_url)
+    if not port:
+        return 0, "Configured ComfyUI URL is not a local localhost/127.0.0.1 URL."
+    pids = _local_listening_pids_for_port(port, logger=logger)
+    if not pids:
+        return 0, f"No process is currently listening on local ComfyUI port {port}."
+    if logger:
+        logger(f"Close ComfyUI: local port {port} listener PID(s): " + ", ".join(map(str, sorted(pids))))
+    closed = 0
+    for pid in sorted(pids):
+        if _taskkill_pid(pid, logger=logger):
+            closed += 1
+    # Give Windows a moment to tear down the socket, then report survivors.
+    time.sleep(0.8)
+    survivors = _local_listening_pids_for_port(port, logger=None)
+    survivors = {pid for pid in survivors if pid not in {os.getpid()}}
+    if survivors:
+        return closed, (
+            f"Closed {closed} process tree(s), but ComfyUI port {port} is still open by PID(s): "
+            + ", ".join(map(str, sorted(survivors)))
+            + ". Try running Faithful Remaster as Administrator if Windows refuses to terminate it."
+        )
+    return closed, f"Closed {closed} ComfyUI process tree(s) listening on local port {port}."
+
+def close_comfyui_from_start_file(start_file, logger=None):
+    """Best-effort close for a configured ComfyUI portable/root process."""
+    if os.name != "nt":
+        return 0, "External ComfyUI close is only implemented on Windows."
+    try:
+        root = comfyui_root_from_start_file(start_file)
+    except Exception:
+        root = None
+    if root is None:
+        return 0, "Could not locate ComfyUI root from the configured start file."
+    root_text = str(root.resolve())
+    ps = f"""
+$root = {_windows_quote_ps_single(root_text)}
+$escaped = [WildcardPattern]::Escape($root)
+$me = $PID
+$targets = Get-CimInstance Win32_Process | Where-Object {{
+    $_.ProcessId -ne $me -and $_.CommandLine -and
+    ($_.CommandLine -like "*$root*" -or $_.CommandLine -like "*$escaped*")
+}}
+$count = 0
+foreach ($p in $targets) {{
+    try {{
+        & taskkill /PID $p.ProcessId /T /F | Out-Null
+        $count++
+    }} catch {{
+        try {{ Stop-Process -Id $p.ProcessId -Force -ErrorAction Stop; $count++ }} catch {{}}
+    }}
+}}
+Write-Output $count
+"""
+    try:
+        out = subprocess.check_output(
+            ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps],
+            text=True,
+            stderr=subprocess.DEVNULL,
+            timeout=12,
+            **_hidden_subprocess_kwargs(),
+        ).strip()
+        count = int((out.splitlines() or ["0"])[-1].strip() or "0")
+        return count, f"Closed {count} configured ComfyUI process tree(s)."
+    except Exception as exc:
+        if logger:
+            logger(f"Close ComfyUI by root failed: {exc}")
+        return 0, f"Close ComfyUI by root failed: {exc}"
+
+def comfyui_root_from_start_file(start_file):
+    """Locate the ComfyUI application root without scanning unrelated folders."""
+    text = str(start_file or "").strip().strip('"')
+    if not text:
+        return None
+    start = Path(text).expanduser()
+    base = start.parent if start.suffix or start.is_file() else start
+    candidates = []
+    for parent in (base, *list(base.parents)[:4]):
+        candidates.extend((parent, parent / "ComfyUI"))
+    seen = set()
+    for candidate in candidates:
+        try:
+            resolved = candidate.resolve()
+        except Exception:
+            continue
+        key = str(resolved).casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        if ((resolved / "main.py").is_file() or (resolved / "output").is_dir() or
+                (resolved / "temp").is_dir() or (resolved / "input").is_dir()):
+            return resolved
+    return None
+
+
+def _faithful_comfy_files(start_file):
+    root = comfyui_root_from_start_file(start_file)
+    if root is None:
+        raise FileNotFoundError("Could not locate ComfyUI from the configured Start file.")
+    records = []
+    for storage_type in ("output", "temp"):
+        storage_root = (root / storage_type).resolve()
+        for subfolder in sorted(_FAITHFUL_COMFY_SUBFOLDERS):
+            folder = storage_root / subfolder
+            if not folder.is_dir():
+                continue
+            for path in folder.rglob("*"):
+                if not path.is_file() or not is_path_within(path, storage_root):
+                    continue
+                try: size = path.stat().st_size
+                except OSError: size = 0
+                records.append((path, storage_type, size))
+    input_root = (root / "input").resolve()
+    upload_folder = input_root / "dolphin_auto"
+    if upload_folder.is_dir():
+        for path in upload_folder.rglob("faithful_*"):
+            if path.is_file() and is_path_within(path, input_root):
+                try: size = path.stat().st_size
+                except OSError: size = 0
+                records.append((path, "input", size))
+    return root, records
+
+
+def analyze_faithful_comfy_storage(start_file):
+    root, records = _faithful_comfy_files(start_file)
+    by_type = {kind: {"files": 0, "bytes": 0} for kind in ("output", "temp", "input")}
+    for _path, kind, size in records:
+        by_type[kind]["files"] += 1
+        by_type[kind]["bytes"] += size
+    return {"root": str(root), "files": len(records),
+            "bytes": sum(size for _path, _kind, size in records), "by_type": by_type}
+
+
+def delete_faithful_comfy_storage(start_file):
+    root, records = _faithful_comfy_files(start_file)
+    deleted = deleted_bytes = failed = 0
+    for path, _kind, size in records:
+        try:
+            path.unlink(); deleted += 1; deleted_bytes += size
+        except OSError:
+            failed += 1
+    for storage_type in ("output", "temp"):
+        for subfolder in _FAITHFUL_COMFY_SUBFOLDERS:
+            folder = root / storage_type / subfolder
+            if folder.is_dir():
+                for candidate in sorted((p for p in folder.rglob("*") if p.is_dir()), key=lambda p: len(p.parts), reverse=True):
+                    try: candidate.rmdir()
+                    except OSError: pass
+                try: folder.rmdir()
+                except OSError: pass
+    return {"root": str(root), "deleted": deleted, "bytes": deleted_bytes, "failed": failed}
+
+
+def _delete_recorded_comfy_output(start_file, image_info):
+    root = comfyui_root_from_start_file(start_file)
+    if root is None or not isinstance(image_info, dict):
+        return False
+    kind = str(image_info.get("type") or "output").strip().lower()
+    if kind not in {"output", "temp"}:
+        return False
+    subfolder = str(image_info.get("subfolder") or "").replace("\\", "/").strip("/")
+    parts = tuple(part for part in subfolder.split("/") if part)
+    if not parts or parts[0] not in _FAITHFUL_COMFY_SUBFOLDERS or any(part in {".", ".."} for part in parts):
+        return False
+    base = (root / kind).resolve()
+    faithful_base = (base / parts[0]).resolve()
+    target = (base / subfolder / str(image_info.get("filename") or "")).resolve()
+    if not target.is_file() or not is_path_within(target, faithful_base):
+        return False
+    target.unlink()
+    return True
+
+
+def finalize_comfy_temp_output(temp_path, delete=False, logger=None):
+    with _COMFY_TEMP_OUTPUT_LOCK:
+        record = _COMFY_TEMP_OUTPUT_RECORDS.pop(str(Path(temp_path)), None)
+    if not delete or not record:
+        return False
+    try:
+        removed = _delete_recorded_comfy_output(record[0], record[1])
+        if removed and logger:
+            logger("Removed Faithful Remaster temporary ComfyUI output after successful save.")
+        return removed
+    except Exception as exc:
+        if logger: logger(f"Could not remove temporary ComfyUI output: {exc}")
+        return False
+
+
+def run_comfy_image_workflow_to_file(comfy_url, workflow_template, image_path, load_node_id, save_node_id, filename_prefix, timeout=900, comfy_start_file="", auxiliary_images=None):
     """Run one exact API workflow route and return its validated temporary PNG."""
     load_id = str(load_node_id)
     save_id = str(save_node_id) if save_node_id not in (None, "") else ""
@@ -2343,8 +2801,16 @@ def run_comfy_image_workflow_to_file(comfy_url, workflow_template, image_path, l
     if save_id and (save_id not in nodes or str(nodes[save_id].get("class_type")) != "SaveImage"):
         raise WorkflowValidationError(f"Configured SaveImage node {save_id!r} is invalid.")
 
+    if any(node.get('class_type')=='GLSLShader' for node in nodes.values()):
+        import workflow_memory
+        workflow_memory.validate_direct_sr_shader(nodes,load_id,image_path)
     uploaded = upload_to_comfy(comfy_url, Path(image_path))
     set_node_input(workflow, load_id, "image", uploaded)
+    for node_id, auxiliary in (auxiliary_images or {}).items():
+        node_id = str(node_id)
+        if node_id == load_id or nodes.get(node_id, {}).get('class_type') != 'LoadImage':
+            raise WorkflowValidationError('Auxiliary image must use a separate LoadImage node')
+        set_node_input(workflow, node_id, 'image', upload_to_comfy(comfy_url, Path(auxiliary)))
     if save_id:
         set_node_input(workflow, save_id, "filename_prefix", filename_prefix)
 
@@ -2366,67 +2832,19 @@ def run_comfy_image_workflow_to_file(comfy_url, workflow_template, image_path, l
     out_file = TEMP_DIR / f"comfy_{uuid.uuid4().hex}.png"
     try:
         download_output(comfy_url, image_info, out_file)
+        if comfy_start_file:
+            with _COMFY_TEMP_OUTPUT_LOCK:
+                _COMFY_TEMP_OUTPUT_RECORDS[str(out_file)] = (str(comfy_start_file), dict(image_info))
         return out_file
     except Exception:
         out_file.unlink(missing_ok=True)
         raise
 
 def apply_alpha_image_to_rgba(rgb_png_path, alpha_image_path, invert=False, reference_alpha_path=None):
-    """Apply a validated grayscale alpha-workflow result to an RGB output."""
-    if not PIL_AVAILABLE:
-        raise RuntimeError("Pillow is not installed")
-    from PIL import ImageOps
-    with Image.open(rgb_png_path) as rgb_source:
-        out = rgb_source.convert("RGBA")
-    with Image.open(alpha_image_path) as alpha_source:
-        mask = alpha_source.convert("L")
-    if mask.size != out.size:
-        mask = mask.resize(out.size, Image.Resampling.LANCZOS)
-    if invert:
-        mask = ImageOps.invert(mask)
-
-    generated_extrema = mask.getextrema()
-    if reference_alpha_path is not None:
-        with Image.open(reference_alpha_path) as reference_source:
-            reference = reference_source.convert("RGBA").getchannel("A")
-        if reference.size != mask.size:
-            reference = reference.resize(mask.size, Image.Resampling.NEAREST)
-        reference_extrema = reference.getextrema()
-        if reference_extrema[0] != reference_extrema[1] and generated_extrema[0] == generated_extrema[1]:
-            raise RuntimeError(
-                "Alpha workflow produced a flat mask for a texture whose original alpha contains detail."
-            )
-
-        # A non-flat image can still be the wrong SaveImage branch (for example
-        # RGB luminance instead of the upscaled alpha mask). Compare a lightweight
-        # sample against the original alpha and reject only clear mismatches.
-        if reference_extrema[0] != reference_extrema[1] and generated_extrema[0] != generated_extrema[1]:
-            sample_size = (min(128, mask.width), min(128, mask.height))
-            generated_sample = mask.resize(sample_size, Image.Resampling.BOX)
-            reference_sample = reference.resize(sample_size, Image.Resampling.BOX)
-            gv = list(generated_sample.tobytes())
-            rv = list(reference_sample.tobytes())
-            count = max(1, len(gv))
-            gmean = sum(gv) / count
-            rmean = sum(rv) / count
-            mae = sum(abs(g - r) for g, r in zip(gv, rv)) / (255.0 * count)
-            gc = [g - gmean for g in gv]
-            rc = [r - rmean for r in rv]
-            covariance = sum(g * r for g, r in zip(gc, rc))
-            genergy = sum(g * g for g in gc)
-            renergy = sum(r * r for r in rc)
-            correlation = covariance / max(1e-9, (genergy * renergy) ** 0.5)
-            coverage_gap = abs(gmean - rmean) / 255.0
-            if ((correlation < 0.20 and mae > 0.18) or
-                    (coverage_gap > 0.35 and mae > 0.28)):
-                raise RuntimeError(
-                    "Alpha workflow output does not resemble the source alpha mask "
-                    f"(correlation={correlation:.2f}, error={mae:.2f}). "
-                    "Check the configured Alpha SaveImage node or invert setting."
-                )
-    out.putalpha(mask)
-    out.save(rgb_png_path, format="PNG")
-    validate_image_file(rgb_png_path, label="RGBA output")
+    """Retired learned-alpha adapter: preserve the source instead of generating opacity."""
+    if reference_alpha_path is None:
+        raise ValueError("Original texture is required; generated masks cannot define game opacity")
+    texture_core.restore_alpha(reference_alpha_path, rgb_png_path)
 
 
 def detect_sparse_alpha_mask_dump(path, cfg):
@@ -2498,14 +2916,10 @@ def has_alpha(path):
     if not PIL_AVAILABLE:
         return False
     try:
-        im = Image.open(path)
-        if im.mode not in ("RGBA", "LA") and "transparency" not in im.info:
-            return False
-        a = im.convert("RGBA").getchannel("A")
-        mn, mx = a.getextrema()
-        return mn < 255
-    except Exception:
+        return texture_core.transparency_info(path)['transparent']
+    except OSError:
         return False
+
 
 def classify_texture_visual_type(path, max_sample_side=64):
     """Classify a texture for Texture Manager review filters.
@@ -2582,39 +2996,9 @@ def _has_useful_alpha_image(im):
     except Exception:
         return False
 
-def reattach_alpha(original_path, png_path, method="nearest", alpha_source="original", feather_radius=0.0):
-    """
-    Stable legacy alpha:
-    - Always reattach original alpha.
-    - No soft alpha.
-    - No contour reconstruction.
-    - No shrink.
-    - No RGB smoothing.
-    This is the safest behavior that matched the earlier good Faithful Remaster builds.
-    """
-    if not PIL_AVAILABLE:
-        raise RuntimeError("Pillow is not installed")
-    orig = Image.open(original_path).convert("RGBA")
-    out = Image.open(png_path).convert("RGBA")
-    alpha = orig.getchannel("A")
-
-    method = str(method).lower()
-    if method == "lanczos":
-        resample = Image.Resampling.LANCZOS
-    elif method == "bicubic":
-        resample = Image.Resampling.BICUBIC
-    elif method == "bilinear":
-        resample = Image.Resampling.BILINEAR
-    elif method in ("area", "box"):
-        resample = Image.Resampling.BOX
-    else:
-        resample = Image.Resampling.NEAREST
-
-    if alpha.size != out.size:
-        alpha = alpha.resize(out.size, resample)
-
-    out.putalpha(alpha)
-    out.save(png_path, format="PNG")
+def reattach_alpha(original_path, png_path, method="auto", alpha_source="original", feather_radius=0.0):
+    """Compatibility entry point; original opacity is the sole authority."""
+    texture_core.restore_alpha(original_path, png_path)
 
 
 def alpha_edge_bleed_png(png_path, iterations=3, threshold=48):
@@ -2800,7 +3184,7 @@ def detect_comfy_nodes_from_api(path):
     return result
 
 
-BUILTIN_WORKFLOW_PROFILE_NAMES = ("Clean Heart", "Strong Believer")
+BUILTIN_WORKFLOW_PROFILE_NAMES = ("Clean Heart", "Strong Believer", "Fruitful Seed")
 TEXTURE_PRESET_INHERIT = "Use game default"
 
 # Legacy preset names/IDs are migrated without breaking existing profiles or
@@ -2815,6 +3199,8 @@ LEGACY_PRESET_ALIASES = {
     "soft_heart": "midway",
     "strong believer": "strong_believer",
     "strong_believer": "strong_believer",
+    "fruitful seed": "fruitful_seed",
+    "fruitful_seed": "fruitful_seed",
 }
 
 
@@ -2832,6 +3218,7 @@ def _builtin_workflow_profiles():
             "ui_path": str(wf / "Faithful_RGB_Workflow_UI_Clean_Heart.json"),
             "api_path": str(wf / "Faithful_RGB_Workflow_API_Clean_Heart.json"),
             "load_node": "1", "save_node": "4", "builtin": True, "enabled": True,
+            "alpha_policy": "workflow",
         },
         {
             "id": "strong_believer",
@@ -2839,6 +3226,14 @@ def _builtin_workflow_profiles():
             "ui_path": str(wf / "Faithful_RGB_Workflow_UI_Strong_Believer.json"),
             "api_path": str(wf / "Faithful_RGB_Workflow_API_Strong_Believer.json"),
             "load_node": "1", "save_node": "4", "builtin": True, "enabled": True,
+            "alpha_policy": "workflow",
+        },
+        {
+            "id": "fruitful_seed", "name": "Fruitful Seed",
+            "ui_path": str(wf / "Faithful_RGB_Workflow_UI_Fruitful_Seed.json"),
+            "api_path": str(wf / "Faithful_RGB_Workflow_API_Fruitful_Seed.json"),
+            "load_node": "1", "save_node": "4", "builtin": True, "enabled": True,
+            "output_scale": 4, "alpha_policy": "workflow", "native_size_only": False,
         },
     ]
 
@@ -2993,11 +3388,487 @@ def effective_texture_preset(path,cfg,overrides=None):
         pd=cfg.get('profile_dir'); overrides=load_texture_preset_overrides(pd) if pd else {}
     key=texture_override_key(path,cfg.get('dump_folder',''))
     chosen=overrides.get(key)
+    if not chosen and cfg.get('size_routing_enabled',False):
+        import texture_routing
+        default=texture_routing.choose(default,cfg,_image_dimensions_fast(path))
     profile=find_workflow_profile_exact(chosen) if chosen else find_workflow_profile_exact(default)
     if not profile or not profile.get("enabled", True):
         profile=find_workflow_profile_exact(default) or find_workflow_profile("Clean Heart")
     return profile['name'] if profile else default
 
+
+# Optional material-aware texture restoration.  Unlike 4K enlargement this
+# changes actual ComfyUI conditioning/sampling, not just output pixel dimensions.
+# Everything remains opt-in: installed/custom workflows keep their own settings.
+DETAIL_STYLE_OPTIONS = ("Faithful", "Balanced Detail", "Material Rich", "Aggressive Reconstruction")
+MATERIAL_TYPE_OPTIONS = (
+    "Auto", "Stone", "Plaster / Wall", "Wood", "Metal", "Fabric",
+    "Ground / Sand", "Skin / Hair", "UI / Text", "Mixed Atlas", "Effect / Glow",
+)
+_MATERIAL_POSITIVE = {
+    "Auto": "coherent natural surface microtexture, material-consistent fine detail",
+    "Stone": "natural stone grain, tiny mineral inclusions, subtle weathering, preserve original carved relief and edges",
+    "Plaster / Wall": "fine plaster mineral texture, coherent surface grain, restrained weathering, preserve ornamental patterns",
+    "Wood": "natural wood fibres and grain, subtle pores, preserve plank boundaries and grain direction",
+    "Metal": "fine brushed or forged metal microtexture, subtle patina, preserve exact engraved details and reflections",
+    "Fabric": "woven textile fibres, subtle threading and stitching, preserve fabric motifs and weave alignment",
+    "Ground / Sand": "fine ground grain, sand particles and natural surface variation, preserve tiling features",
+    "Skin / Hair": "subtle natural skin or hair detail, preserve character identity and silhouette",
+}
+_DETAIL_TUNING = {
+    "Balanced Detail": (4, 0.19, 0.88),
+    "Material Rich": (6, 0.30, 0.92),
+    "Aggressive Reconstruction": (8, 0.42, 0.94),
+}
+
+def texture_material_overrides_path(profile_dir):
+    return Path(profile_dir) / "texture_material_overrides.json"
+
+def load_texture_material_overrides(profile_dir):
+    try:
+        data = json.loads(texture_material_overrides_path(profile_dir).read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            return {str(k): dict(v) for k, v in data.items() if isinstance(v, dict)}
+    except (OSError, ValueError, TypeError):
+        pass
+    return {}
+
+def save_texture_material_overrides(profile_dir, overrides):
+    safe = {}
+    for key, value in overrides.items():
+        if not isinstance(value, dict):
+            continue
+        rec = {}
+        if value.get("style") in DETAIL_STYLE_OPTIONS:
+            rec["style"] = value["style"]
+        if value.get("material") in MATERIAL_TYPE_OPTIONS:
+            rec["material"] = value["material"]
+        if rec:
+            safe[str(key)] = rec
+    _atomic_write_text(texture_material_overrides_path(profile_dir), json.dumps(safe, indent=2))
+
+def effective_material_detail_settings(path, cfg, overrides=None):
+    if overrides is None:
+        overrides = load_texture_material_overrides(cfg.get("profile_dir") or DATA_DIR)
+    key = texture_override_key(path, cfg.get("dump_folder", ""))
+    override = overrides.get(key, {})
+    style = override.get("style", cfg.get("detail_recovery_style", "Faithful"))
+    material = override.get("material", cfg.get("detail_material_type", "Auto"))
+    if style not in DETAIL_STYLE_OPTIONS:
+        style = "Faithful"
+    if material not in MATERIAL_TYPE_OPTIONS:
+        material = "Auto"
+    return style, material
+
+def enhance_rgb_workflow_material_detail(workflow, style, material, source_size=None,
+                                         small_texture_boost=True):
+    """Tune existing SDXL img2img/ControlNet nodes in a private workflow copy.
+
+    Only recognized graph types are edited; no extra nodes/models/downloads.
+    A zero-change default and UI/atlas guard avoid regressions on unrelated art.
+    Returns diagnostic metadata; material name alone never triggers AI classification.
+    """
+    info = {"applied": False, "style": style, "material": material, "reason": ""}
+    if style == "Faithful":
+        info["reason"] = "faithful preset unchanged"
+        return info
+    if material in ("UI / Text", "Mixed Atlas"):
+        info["reason"] = "protected UI/text or mixed atlas"
+        return info
+    cfg = _DETAIL_TUNING.get(style)
+    if cfg is None:
+        info["reason"] = "unknown style"
+        return info
+    sampler_nodes = [node for node in workflow.values() if isinstance(node, dict) and node.get('class_type') == 'KSampler']
+    control_nodes = [node for node in workflow.values() if isinstance(node, dict) and node.get('class_type') == 'ControlNetApplyAdvanced']
+    control = control_nodes[0] if control_nodes else {}
+    pos_link = control.get('inputs', {}).get('positive', [None])
+    neg_link = control.get('inputs', {}).get('negative', [None])
+    pos_node = workflow.get(str(pos_link[0])) if isinstance(pos_link, list) and pos_link else None
+    neg_node = workflow.get(str(neg_link[0])) if isinstance(neg_link, list) and neg_link else None
+    positives = [pos_node] if isinstance(pos_node, dict) and pos_node.get('class_type') == 'CLIPTextEncode' else []
+    # Most bundled positive node titles are 'CLIP Text Encode (Prompt)'.
+    if len(sampler_nodes) != 1 or not control_nodes or not positives:
+        info["reason"] = "custom graph lacks unambiguous supported SDXL nodes"
+        return info
+    steps, denoise, strength = cfg
+    material_tune = {
+        # denoise offset, ControlNet floor: material-specific, never relax structural guidance.
+        "Stone": (0.0, 0.92),
+        "Plaster / Wall": (-0.020, 0.93),
+        "Wood": (-0.025, 0.95),
+        "Metal": (-0.045, 0.96),
+        "Fabric": (-0.035, 0.95),
+        "Ground / Sand": (+0.005, 0.93),
+        "Skin / Hair": (-0.090, 0.98),
+        "Auto": (0.0, 0.92),
+    }
+    denoise_offset, control_floor = material_tune.get(material, (0.0, 0.92))
+    denoise = max(0.08, min(0.56, denoise + denoise_offset))
+    strength = max(strength, control_floor)
+    if (small_texture_boost and source_size is not None and
+            max(int(source_size[0]), int(source_size[1])) <= 256):
+        denoise += 0.035 if style == "Balanced Detail" else 0.045
+    # On skin/faces, be extra conservative to avoid changing identity.
+    if material == 'Skin / Hair':
+        denoise = min(denoise, 0.22)
+    for node in sampler_nodes:
+        inputs = node.get('inputs', {})
+        inputs['steps'] = steps
+        inputs['denoise'] = round(denoise, 3)
+        # Leave checkpoint, scheduler, CFG, seeds and latent wiring untouched.
+    for node in control_nodes:
+        node.get('inputs', {})['strength'] = strength
+    pos = positives[0].get('inputs', {})
+    current = str(pos.get('text') or '').strip().strip('"').strip()
+    preservation = (
+        "preserve exact UV layout, shapes, borders, silhouette, texture positioning, "
+        "original game art direction, existing symbols and motifs, consistent tiling, "
+        "no new objects or changed composition"
+    )
+    pos['text'] = (current + ', ' + _MATERIAL_POSITIVE.get(material, _MATERIAL_POSITIVE['Auto'])
+                   + ', ' + preservation)
+    negatives = [neg_node] if isinstance(neg_node, dict) and neg_node.get('class_type') == 'CLIPTextEncode' else []
+    if negatives:
+        neg = negatives[0].get('inputs', {})
+        neg['text'] = str(neg.get('text') or '').strip() + ", fake details, distorted pattern, warped lines, changed letters, new engraving, mismatched seams"
+    info.update({"applied": True, "steps": steps, "denoise": round(denoise, 3), "control_strength": strength,
+                 "material_tuned": material in material_tune})
+    return info
+
+
+
+# Material Structure Lock: preserve the source's broad UV composition / colors without
+# wiping AI-generated high-frequency grain.  Applied to the 4x RGB image BEFORE alpha
+# reconstruction and optional 4K SR.  Opt-in detail modes only; alpha/masks and atlases
+# are never blended.  All operations are PIL CPU-side; no new Comfy models required.
+_MATERIAL_STRUCTURE_LOCK_STRENGTH = {
+    "Auto": 0.26, "Stone": 0.28, "Plaster / Wall": 0.36,
+    "Wood": 0.36, "Metal": 0.42, "Fabric": 0.38,
+    "Ground / Sand": 0.28, "Skin / Hair": 0.45,
+}
+
+def apply_material_structure_lock(source_path, generated_path, style, material, *,
+                                  enabled=True, max_pixels=4194304):
+    """Correct broad material/UV color drift without removing generated detail.
+
+    Safety rules:
+      * Only opaque RGB / fully opaque RGBA images can be modified.  Pillow and
+        ComfyUI frequently encode opaque RGB textures as RGBA; presence of the
+        alpha channel alone MUST NOT suppress Structure Lock.
+      * Any actual non-opaque alpha, mask, UI/text, mixed atlas or grayscale is
+        excluded and left byte-for-byte untouched.
+      * Atomic replace, preserving fully-opaque RGBA on the output.
+      * Report the *measured* pixel delta, so a no-op cannot claim success.
+
+    The workflow applies this to the generated 4x RGB output, before any final
+    AI Super Resolution stage.  Structure Lock never changes emulator UVs.
+    """
+    info = {"applied": False, "reason": "", "strength": 0.0,
+            "mean_abs_rgb_change": 0.0, "input_alpha": "unknown", "output_alpha": "unknown"}
+    if not enabled or style == "Faithful":
+        info["reason"] = "disabled" if not enabled else "faithful mode"
+        return info
+    if material in ("UI / Text", "Mixed Atlas"):
+        info["reason"] = "UI / atlas protection"; return info
+    strength = _MATERIAL_STRUCTURE_LOCK_STRENGTH.get(material, 0.26)
+    try:
+        from PIL import Image, ImageFilter, ImageChops, ImageStat
+        with Image.open(source_path) as src, Image.open(generated_path) as gen:
+            if src.mode in ('L', '1', 'LA') or gen.mode in ('L', '1', 'LA'):
+                info["reason"] = "grayscale/mask input or output protected"; return info
+            if 'transparency' in src.info or 'transparency' in gen.info:
+                # Palette/color-key transparency can encode a useful mask.
+                info["reason"] = "color-key transparency protected"; return info
+            for image, label in ((src, "input"), (gen, "output")):
+                if 'A' not in image.getbands():
+                    info[label + "_alpha"] = "absent"
+                    continue
+                alpha_extrema = image.getchannel('A').getextrema()
+                if alpha_extrema != (255, 255):
+                    info[label + "_alpha"] = f"nonopaque {alpha_extrema}"
+                    info["reason"] = f"useful {label} alpha/mask protected"
+                    return info
+                info[label + "_alpha"] = "fully opaque"
+            if gen.width * gen.height > max_pixels or min(gen.size) < 64:
+                info["reason"] = "size outside safe range"; return info
+            result = gen.convert('RGB')
+            source = src.convert('RGB')
+            if source.size == result.size:
+                info["reason"] = "no upscaling to recover"; return info
+            # Work at <=1024px proxy for predictable RAM/CPU.  Low frequency
+            # feedback preserves overall colors/structure, not source blur.
+            scale = min(1.0, 1024 / max(result.size))
+            proxy = (max(32, round(result.width * scale)), max(32, round(result.height * scale)))
+            reference = source.resize(proxy, Image.Resampling.BICUBIC)
+            gen_proxy = result.resize(proxy, Image.Resampling.BICUBIC)
+            radius = max(2, min(10, round(max(proxy) / 180)))
+            ref_low = reference.filter(ImageFilter.GaussianBlur(radius))
+            gen_low = gen_proxy.filter(ImageFilter.GaussianBlur(radius))
+            correction = ImageChops.subtract(ref_low, gen_low, scale=1.0, offset=128)
+            correction = Image.blend(Image.new('RGB', proxy, (128, 128, 128)),
+                                     correction, strength)
+            if proxy != result.size:
+                correction = correction.resize(result.size, Image.Resampling.BICUBIC)
+            locked = ImageChops.add(result, correction, scale=1.0, offset=-128)
+            delta = ImageChops.difference(locked, result)
+            if delta.getbbox() is None:
+                info["reason"] = "no measurable pixel change"
+                return info
+            mean_delta = sum(ImageStat.Stat(delta).mean) / 3.0
+            # Keep explicit 255 alpha for RGBA output; a simple convert('RGB')
+            # would lose the channel and could alter replacement semantics.
+            if 'A' in gen.getbands():
+                locked.putalpha(gen.getchannel('A'))
+            destination = Path(generated_path)
+            tmp = destination.with_name(destination.stem + '.structure-tmp.png')
+            try:
+                locked.save(tmp, format='PNG')
+                tmp.replace(destination)
+            finally:
+                tmp.unlink(missing_ok=True)
+        info.update({"applied": True, "strength": strength,
+                     "mean_abs_rgb_change": round(mean_delta, 4),
+                     "reason": "low-frequency structure/color feedback applied"})
+        return info
+    except Exception as exc:
+        info["reason"] = f"nonfatal structure lock failure: {exc}"
+        return info
+
+# Optional material edge guidance. This is a conservative, CPU-only structure
+# correction, NOT AI detail generation. It confines reference contour corrections
+# to genuine edges in the original dump and retains the generated high frequency
+# surface grain away from those edges. It runs on the temporary 4x RGB stage.
+def apply_edge_guided_material_contours(source_path, generated_path, style, material, *,
+                                        max_pixels=4194304):
+    info = {"applied": False, "reason": "", "edge_coverage_pct": 0.0,
+            "mean_abs_rgb_change": 0.0}
+    if style == "Faithful":
+        info["reason"] = "Faithful mode protected"; return info
+    if material not in ("Stone", "Plaster / Wall", "Wood", "Metal", "Fabric", "Ground / Sand"):
+        info["reason"] = "choose an explicit supported surface material (no UI/atlas/skin)"
+        return info
+    try:
+        from PIL import Image, ImageChops, ImageFilter, ImageStat, ImageDraw
+        with Image.open(source_path) as source_image, Image.open(generated_path) as generated_image:
+            if source_image.mode in ("L", "LA", "1", "P") or generated_image.mode in ("L", "LA", "1", "P"):
+                info["reason"] = "grayscale/palette/mask image protected"; return info
+            if "transparency" in source_image.info or "transparency" in generated_image.info:
+                info["reason"] = "color-key transparency protected"; return info
+            for sample in (source_image, generated_image):
+                if 'A' in sample.getbands() and sample.getchannel('A').getextrema() != (255,255):
+                    info["reason"] = "non-opaque alpha or glyph protected"; return info
+            if (generated_image.width * generated_image.height > max_pixels
+                    or min(generated_image.size) < 64 or min(source_image.size) < 32
+                    or generated_image.size == source_image.size):
+                info["reason"] = "image dimensions outside safe edge guide range"; return info
+            # Edge analysis starts at ORIGINAL resolution, so the guide cannot
+            # invent a different silhouette from the model's hallucinations.
+            native = source_image.convert("RGB")
+            lum = native.convert("L")
+            native_edge = lum.filter(ImageFilter.GaussianBlur(0.6)).filter(ImageFilter.FIND_EDGES)
+            native_edge = native_edge.point(lambda value: max(0, min(255, int((value - 22) * 2.6))))
+            ImageDraw.Draw(native_edge).rectangle((0, 0, native_edge.width-1, native_edge.height-1), outline=0, width=1)
+            proxy_scale = min(1.0, 1024.0 / max(generated_image.size))
+            proxy_size = tuple(max(64, round(v * proxy_scale)) for v in generated_image.size)
+            guide_mask = native_edge.resize(proxy_size, Image.Resampling.BICUBIC)
+            guide_mask = guide_mask.filter(ImageFilter.GaussianBlur(0.7))
+            # Low-passed reference only corrects contours; the difference layer
+            # is added back to the original generated image, retaining its grain.
+            gen = generated_image.convert("RGB")
+            gen_proxy = gen.resize(proxy_size, Image.Resampling.BICUBIC)
+            reference = native.resize(proxy_size, Image.Resampling.BICUBIC)
+            blur_radius = max(1.1, max(proxy_size) / 420.0)
+            gen_low = gen_proxy.filter(ImageFilter.GaussianBlur(blur_radius))
+            ref_low = reference.filter(ImageFilter.GaussianBlur(blur_radius))
+            correction = ImageChops.subtract(ref_low, gen_low, offset=128)
+            correction = Image.blend(Image.new("RGB", proxy_size, (128,128,128)), correction, 0.40)
+            correction = Image.composite(correction, Image.new("RGB", proxy_size, (128,128,128)), guide_mask)
+            # Bound the correction to preserve the model's material microdetail.
+            if proxy_size != gen.size:
+                correction = correction.resize(gen.size, Image.Resampling.BICUBIC)
+            output = ImageChops.add(gen, correction, offset=-128)
+            difference = ImageChops.difference(output, gen)
+            if difference.getbbox() is None:
+                info["reason"] = "no measurable contour correction"; return info
+            avg_delta = sum(ImageStat.Stat(difference).mean) / 3.0
+            info["edge_coverage_pct"] = round(100.0 * ImageStat.Stat(guide_mask).mean[0] / 255, 2)
+            if 'A' in generated_image.getbands():
+                output.putalpha(generated_image.getchannel('A'))
+            dest = Path(generated_path)
+            tmp = dest.with_name(dest.stem + '.edgeguide-tmp.png')
+            try:
+                output.save(tmp, format="PNG")
+                tmp.replace(dest)
+            finally:
+                tmp.unlink(missing_ok=True)
+            info.update({"applied": True, "reason": "original contours guided with AI grain retained",
+                         "mean_abs_rgb_change": round(avg_delta, 4)})
+            return info
+    except Exception as exc:
+        info["reason"] = f"nonfatal edge-guide failure: {exc}"
+        return info
+
+# Per-game output quality policy. These overrides are profile-scoped and never
+# touch emulator dumping or game-specific Create Rules.
+OUTPUT_RESOLUTION_OPTIONS = ("Workflow native (4x)", "6x", "8x", "2K", "4K")
+
+def texture_resolution_overrides_path(profile_dir):
+    return Path(profile_dir) / "texture_resolution_overrides.json"
+
+def load_texture_resolution_overrides(profile_dir):
+    path = texture_resolution_overrides_path(profile_dir)
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            return {str(key): 'Workflow native (4x)' if str(val) in ('Auto','Keep current (4x)') else str(val)
+                    for key,val in data.items() if str(val) in OUTPUT_RESOLUTION_OPTIONS or str(val) in ('Auto','Keep current (4x)')}
+    except (OSError, ValueError, TypeError):
+        pass
+    return {}
+
+def save_texture_resolution_overrides(profile_dir, overrides):
+    data = {str(key): 'Workflow native (4x)' if str(value) in ('Auto','Keep current (4x)') else str(value)
+            for key,value in overrides.items() if str(value) in OUTPUT_RESOLUTION_OPTIONS or str(value) in ('Auto','Keep current (4x)')}
+    _atomic_write_text(texture_resolution_overrides_path(profile_dir), json.dumps(data, indent=2))
+
+def effective_target_resolution_policy(path, cfg, overrides=None):
+    if overrides is None:
+        overrides = load_texture_resolution_overrides(cfg.get("profile_dir") or DATA_DIR)
+    key = texture_override_key(path, cfg.get("dump_folder", ""))
+    value = overrides.get(key, cfg.get("target_output_resolution", "Auto"))
+    return "Workflow native (4x)" if value in ("Auto", "Keep current (4x)") else value if value in OUTPUT_RESOLUTION_OPTIONS else "Workflow native (4x)"
+
+def target_output_dimensions(source_size, current_size, policy, minimum_4k=256, *, force_4k=False):
+    """Set an upper limit for the *long edge*, never force square textures.
+
+    Output is never reduced below the completed workflow's existing size.
+    Auto/legacy Keep-current use the workflow native size; extra SR is explicit.
+    An explicit per-texture 4K request overrides the global source-size gate.
+    6x/8x request exact multiples of the original source, rather than a 2K/4K cap.
+    """
+    sw, sh = (max(1, int(x)) for x in source_size)
+    cw, ch = (max(1, int(x)) for x in current_size)
+    long_source, short_source = max(sw, sh), min(sw, sh)
+    if policy in ("Auto", "Keep current (4x)", "Workflow native (4x)"):
+        return cw, ch
+    if policy in ('6x','8x'):
+        scale=int(policy[0])
+        return sw*scale,sh*scale
+    if policy == "2K":
+        limit = 2048
+    elif policy == "4K":
+        # An explicit per-texture "Recreate at 4K" must not be silently
+        # downgraded by the automatic source-size gate. Profile-wide 4K
+        # remains protective for small dumps.
+        limit = 4096 if force_4k or short_source >= minimum_4k else 2048
+    else:
+        return cw, ch
+    if max(cw, ch) >= limit:
+        return cw, ch
+    ratio = limit / max(cw, ch)
+    return max(1, round(cw * ratio)), max(1, round(ch * ratio))
+
+def perform_optional_detail_super_resolution(image_file, source_size, policy, preset, cfg,
+                                             run_sr=None, logger=None, *, force_4k=False):
+    """Apply a learned 4x SR model after the existing SDXL workflow if needed.
+
+    The original/AI generated alpha is saved before the RGB detail pass and
+    resized independently to its final size. No full-size GPU tensors are
+    held inside the FR process. The model pass is opt-in by dimensions, and
+    refuses a replacement if requested SR fails or exceeds its pixel budget.
+    Protected routes explicitly pass run_sr=None for intentional source resizing.
+    """
+    if not PIL_AVAILABLE:
+        raise RuntimeError("Pillow is required for target output resolution.")
+    image_file = Path(image_file)
+    with Image.open(image_file) as base:
+        base.load()
+        current_size = base.size
+        current_alpha = base.convert("RGBA").getchannel("A") if "A" in base.getbands() or "transparency" in base.info else None
+    min_source = int(cfg.get("min_source_size_for_4k", 256) or 256)
+    target = target_output_dimensions(source_size, current_size, policy,
+                                      min_source, force_4k=force_4k)
+    if logger:
+        eligibility = "explicit per-texture override" if force_4k else f"short edge >= {min_source}px"
+        logger(f"Resolution preflight: source={source_size[0]}x{source_size[1]}, "
+               f"RGB base={current_size[0]}x{current_size[1]}, policy={policy}, "
+               f"4K eligibility={eligibility}, target={target[0]}x{target[1]}")
+        if policy == "4K" and max(target) < 4096:
+            logger("4K source-size gate capped this texture at 2K. "
+                   "Use Texture Manager > Recreate at 4K to force an explicit 4K output.")
+    if target == current_size:
+        return {"size": target, "ai_detail_pass": False, "limited": False, "method": "base workflow"}
+    max_ai_pixels = max(1048576, int(cfg.get("max_ai_super_resolution_pixels", 16777216) or 16777216))
+    upscale_pixels = current_size[0] * current_size[1] * 16
+    use_model = upscale_pixels <= max_ai_pixels and run_sr is not None
+    ai_temp = None
+    try:
+        if use_model:
+            try:
+                ai_temp = Path(run_sr(image_file, preset))
+                with Image.open(ai_temp) as produced:
+                    produced.load()
+                    if produced.width < current_size[0] * 3 or produced.height < current_size[1] * 3:
+                        raise RuntimeError(f"Detail SR model produced unexpected dimensions: {produced.size}")
+            except Exception as exc:
+                if ai_temp is not None:
+                    ai_temp.unlink(missing_ok=True)
+                ai_temp = None
+                raise RuntimeError(f'Learned SR failed; resize-only replacement refused. Existing output preserved: {exc}') from exc
+        else:
+            if run_sr is not None:
+                raise RuntimeError(f'Learned SR needs {upscale_pixels:,} intermediate pixels, above budget {max_ai_pixels:,}; '
+                                   'resize-only replacement refused. Use Workflow native (4x) or a suitable SR budget. Existing output preserved.')
+            if logger:
+                logger('Protected texture: intentional source-preserving resize; no AI detail pass requested.')
+        working = ai_temp if ai_temp is not None else image_file
+        with Image.open(working) as src:
+            color = src.convert("RGBA")
+            if color.size != target:
+                color = color.resize(target, Image.Resampling.LANCZOS)
+            if current_alpha is not None:
+                resample = _alpha_resample(cfg.get("alpha_resize_method", "nearest"))
+                color.putalpha(current_alpha.resize(target, resample))
+            temporary = image_file.with_name(image_file.name + f".{uuid.uuid4().hex}.resize.tmp")
+            try:
+                color.save(temporary, format="PNG", compress_level=4)
+                os.replace(temporary, image_file)
+            finally:
+                temporary.unlink(missing_ok=True)
+        method = "ComfyUI learned 4x SR" if use_model else "Lanczos resize only (no AI detail added)"
+        if logger:
+            logger(f"Output size verified: {target[0]}x{target[1]}; "
+                   f"method={method}; input={current_size[0]}x{current_size[1]}")
+        return {"size": target, "ai_detail_pass": bool(use_model), "limited": not use_model, "method": method}
+    finally:
+        if ai_temp is not None:
+            try:
+                finalize_comfy_temp_output(ai_temp, delete=bool(cfg.get("auto_delete_comfy_outputs_after_save", True)), logger=logger)
+            finally:
+                ai_temp.unlink(missing_ok=True)
+
+
+def sr_upscale_model_from_workflow(workflow_profile):
+    """Reuse the exact upscaler already specified by this RGB preset."""
+    try:
+        data = load_json(workflow_profile.get("api_path"))
+        for node in data.values():
+            if isinstance(node, dict) and node.get("class_type") == "UpscaleModelLoader":
+                model = str(node.get("inputs", {}).get("model_name") or "").strip()
+                if model.lower().endswith(".safetensors") or model.lower().endswith(".pth"):
+                    return model
+    except (OSError, ValueError, TypeError):
+        pass
+    return "4x-UltraSharpV2.safetensors"
+
+def make_detail_sr_api_workflow(model_name):
+    return {
+        "1": {"class_type": "LoadImage", "inputs": {"image": "placeholder.png"}},
+        "2": {"class_type": "UpscaleModelLoader", "inputs": {"model_name": model_name}},
+        "3": {"class_type": "ImageUpscaleWithModel", "inputs": {"upscale_model": ["2", 0], "image": ["1", 0]}},
+        "4": {"class_type": "SaveImage", "inputs": {"filename_prefix": "faithful_auto/detail_sr", "images": ["3", 0]}},
+    }
 
 def workflow_profile_fingerprint(profile):
     api = Path(str(profile.get("api_path", "")))
@@ -3017,9 +3888,701 @@ def workflow_profile_fingerprint(profile):
 
 
 
+
+
+# ---------- Game-specific rule candidate trainer ----------
+UNNECESSARY_RULES_FILE = "unnecessary_dump_rules.json"
+UNNECESSARY_SAFE_FILE = "unnecessary_dump_safe.json"
+CREATE_RULES_QUARANTINE_FOLDER = "_create_rules_quarantine"
+UNIVERSAL_CREATE_RULES_PATH = DATA_DIR / "universal_create_rules.json"
+
+def create_rules_quarantine_session(profile_dir):
+    """Stable per-game/profile quarantine folder for Create Rules.
+
+    Older builds created a new timestamped folder for every rule quarantine.
+    Create Rules now keeps one reversible quarantine area per game profile and
+    separates each operation with a manifest batch_id instead of more folders.
+    """
+    return Path(profile_dir) / "_cleanup_quarantine" / CREATE_RULES_QUARANTINE_FOLDER
+
+def create_rules_batch_id(prefix="create-rules"):
+    return f"{prefix}-{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}"
+
+def unnecessary_rules_path(profile_dir):
+    return Path(profile_dir) / UNNECESSARY_RULES_FILE
+
+def unnecessary_safe_path(profile_dir):
+    return Path(profile_dir) / UNNECESSARY_SAFE_FILE
+
+def _load_json_dict(path, default=None):
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else (default if default is not None else {})
+    except Exception:
+        return default if default is not None else {}
+
+CREATE_RULE_ACTION_WARN = "warn"
+CREATE_RULE_ACTION_EXCLUDE = "exclude"
+CREATE_RULE_ACTION_QUARANTINE = "auto_quarantine"
+CREATE_RULE_ACTION_INCLUDE = "include"
+CREATE_RULE_ACTION_LABELS = {
+    CREATE_RULE_ACTION_WARN: "Warn only",
+    CREATE_RULE_ACTION_INCLUDE: "Included / protect",
+    CREATE_RULE_ACTION_EXCLUDE: "Exclusion only",
+    CREATE_RULE_ACTION_QUARANTINE: "Exclusion + quarantine",
+}
+CREATE_RULE_ACTION_FROM_LABEL = {label: key for key, label in CREATE_RULE_ACTION_LABELS.items()}
+CREATE_RULE_SCOPE_GAME = "game"
+CREATE_RULE_SCOPE_UNIVERSAL = "universal"
+CREATE_RULE_SCOPE_LABELS = {CREATE_RULE_SCOPE_GAME: "Game specific", CREATE_RULE_SCOPE_UNIVERSAL: "Universal"}
+CREATE_RULE_SCOPE_FROM_LABEL = {label: key for key, label in CREATE_RULE_SCOPE_LABELS.items()}
+CREATE_RULE_COLOR_ANY = "any"
+CREATE_RULE_COLOR_EMPTY = "empty"
+CREATE_RULE_COLOR_BLACK = "black"
+CREATE_RULE_COLOR_WHITE = "white"
+CREATE_RULE_COLOR_SPARSE_ALPHA = "sparse_alpha"
+CREATE_RULE_COLOR_LABELS = {
+    CREATE_RULE_COLOR_ANY: "Any",
+    CREATE_RULE_COLOR_EMPTY: "Empty / transparent",
+    CREATE_RULE_COLOR_BLACK: "Totally black",
+    CREATE_RULE_COLOR_WHITE: "Totally white",
+    CREATE_RULE_COLOR_SPARSE_ALPHA: "Sparse alpha / tiny mask",
+}
+CREATE_RULE_COLOR_FROM_LABEL = {label: key for key, label in CREATE_RULE_COLOR_LABELS.items()}
+CREATE_RULE_TYPE_ANY = "any"
+CREATE_RULE_TYPE_SPARSE_ALPHA = "sparse_alpha"
+CREATE_RULE_TYPE_CINEMATIC_EFB = "cinematic_efb"
+CREATE_RULE_TYPE_LABELS = {
+    CREATE_RULE_TYPE_ANY: "Any",
+    CREATE_RULE_TYPE_SPARSE_ALPHA: "Sparse alpha",
+    CREATE_RULE_TYPE_CINEMATIC_EFB: "Cinematic EFB",
+}
+CREATE_RULE_TYPE_FROM_LABEL = {label: key for key, label in CREATE_RULE_TYPE_LABELS.items()}
+CREATE_RULE_RESOLUTION_ANY = "any"
+CREATE_RULE_RESOLUTION_CUSTOM = "custom"
+CREATE_RULE_RESOLUTION_LABELS = {
+    CREATE_RULE_RESOLUTION_ANY: "Any",
+    CREATE_RULE_RESOLUTION_CUSTOM: "Custom",
+}
+CREATE_RULE_RESOLUTION_FROM_LABEL = {label: key for key, label in CREATE_RULE_RESOLUTION_LABELS.items()}
+
+def normalize_create_rule_type(value):
+    raw = str(value or CREATE_RULE_TYPE_ANY).strip().lower().replace(" ", "_").replace("-", "_")
+    if raw in {"sparse", "sparse_alpha", "tiny_mask", "tiny_sparse_alpha", "sparse_alpha_mask", "alpha_mask"}:
+        return CREATE_RULE_TYPE_SPARSE_ALPHA
+    if raw in {"cinematic", "cinematic_efb", "efb", "cutscene", "cutscene_efb", "framebuffer", "framebuffer_dump"}:
+        return CREATE_RULE_TYPE_CINEMATIC_EFB
+    return CREATE_RULE_TYPE_ANY
+
+
+def normalize_create_rule_action(rule_or_value):
+    """Return stable rule action: warn, exclude, or auto_quarantine.
+
+    Legacy v11.10.46-52 rules used approved_auto_quarantine as the main switch.
+    Newer builds keep that field for backward compatibility but store the real
+    mode in action so a rule can exclude without moving files.
+    """
+    if isinstance(rule_or_value, dict):
+        raw = str(rule_or_value.get("action") or "").strip().lower().replace("-", "_").replace(" ", "_")
+        if not raw and rule_or_value.get("approved_auto_quarantine"):
+            raw = CREATE_RULE_ACTION_QUARANTINE
+        elif rule_or_value.get("approved_auto_quarantine") and raw in {"", "warn"}:
+            raw = CREATE_RULE_ACTION_QUARANTINE
+    else:
+        raw = str(rule_or_value or "").strip().lower().replace("-", "_").replace(" ", "_")
+    if raw in {"include", "included", "protect", "protected", "include_only", "whitelist", "safe"}:
+        return CREATE_RULE_ACTION_INCLUDE
+    if raw in {"exclude", "exclusion", "exclude_only", "exclusion_only", "skip", "skip_only"}:
+        return CREATE_RULE_ACTION_EXCLUDE
+    if raw in {"auto_quarantine", "quarantine", "exclude_quarantine", "exclude_and_quarantine", "exclusion_and_quarantine"}:
+        return CREATE_RULE_ACTION_QUARANTINE
+    return CREATE_RULE_ACTION_WARN
+
+def normalize_create_rule_record(rule):
+    rule = dict(rule or {})
+    rule.setdefault("enabled", True)
+    action = normalize_create_rule_action(rule)
+    rule["action"] = action
+    scope = str(rule.get("scope") or CREATE_RULE_SCOPE_GAME).strip().lower().replace(" ", "_")
+    rule["scope"] = CREATE_RULE_SCOPE_UNIVERSAL if scope in {"universal", "global", "all"} else CREATE_RULE_SCOPE_GAME
+    color = str(rule.get("color_kind") or rule.get("color") or CREATE_RULE_COLOR_ANY).strip().lower().replace(" ", "_")
+    if color in {"transparent", "empty_transparent", "fully_transparent"}:
+        color = CREATE_RULE_COLOR_EMPTY
+    elif color in {"totally_black", "solid_black", "black"}:
+        color = CREATE_RULE_COLOR_BLACK
+    elif color in {"totally_white", "solid_white", "white"}:
+        color = CREATE_RULE_COLOR_WHITE
+    elif color in {"sparse_alpha", "tiny_mask", "tiny_sparse_alpha", "sparse_alpha_mask", "alpha_mask"}:
+        color = CREATE_RULE_COLOR_SPARSE_ALPHA
+    elif color not in {CREATE_RULE_COLOR_ANY, CREATE_RULE_COLOR_EMPTY, CREATE_RULE_COLOR_BLACK, CREATE_RULE_COLOR_WHITE, CREATE_RULE_COLOR_SPARSE_ALPHA}:
+        color = CREATE_RULE_COLOR_ANY
+    rule["color_kind"] = color
+    rule["type_kind"] = normalize_create_rule_type(rule.get("type_kind") or rule.get("type"))
+    # Keep the old field meaningful for older builds and labels.
+    rule["approved_auto_quarantine"] = action == CREATE_RULE_ACTION_QUARANTINE
+    return rule
+
+
+def _builtin_universal_create_rules():
+    """Return bundled Create Rules.
+
+    v11.10.61 intentionally seeds no mandatory Universal rules.
+    Users can create Universal or Game-specific rules manually from
+    Texture Manager > Create Rules > Custom Rule.
+    """
+    return []
+
+def _load_universal_create_rules():
+    data = _load_json_dict(UNIVERSAL_CREATE_RULES_PATH, {"version": 1, "rules": []})
+    rules = data.get("rules", []) if isinstance(data, dict) else []
+    clean = []
+    for r in rules:
+        if isinstance(r, dict):
+            r = normalize_create_rule_record(r)
+            r["scope"] = CREATE_RULE_SCOPE_UNIVERSAL
+            clean.append(r)
+    existing_ids = {str(r.get("id") or "") for r in clean}
+    for builtin in _builtin_universal_create_rules():
+        if str(builtin.get("id")) not in existing_ids:
+            clean.append(normalize_create_rule_record(builtin))
+    return clean
+
+def _save_universal_create_rules(rules):
+    UNIVERSAL_CREATE_RULES_PATH.parent.mkdir(parents=True, exist_ok=True)
+    clean = []
+    for r in list(rules or []):
+        if isinstance(r, dict):
+            r = normalize_create_rule_record(r)
+            r["scope"] = CREATE_RULE_SCOPE_UNIVERSAL
+            clean.append(r)
+    _atomic_write_text(UNIVERSAL_CREATE_RULES_PATH, json.dumps({"version": 1, "rules": clean}, indent=2), encoding="utf-8")
+
+def _load_game_create_rules(profile_dir):
+    data = _load_json_dict(unnecessary_rules_path(profile_dir), {"version": 1, "rules": []})
+    rules = data.get("rules", []) if isinstance(data, dict) else []
+    clean = []
+    for r in rules:
+        if isinstance(r, dict):
+            r = normalize_create_rule_record(r)
+            if r.get("scope") != CREATE_RULE_SCOPE_UNIVERSAL:
+                r["scope"] = CREATE_RULE_SCOPE_GAME
+            clean.append(r)
+    return clean
+
+def load_unnecessary_dump_rules(profile_dir, include_universal=True):
+    rules = []
+    if include_universal:
+        rules.extend(_load_universal_create_rules())
+    rules.extend(_load_game_create_rules(profile_dir))
+    return [normalize_create_rule_record(r) for r in rules if isinstance(r, dict)]
+
+def save_unnecessary_dump_rules(profile_dir, rules):
+    # The UI shows universal + game rules together. Saving separates them again,
+    # so a Universal rule really applies across all profiles while game-specific
+    # rules stay inside the current profile folder.
+    universal = []
+    game = []
+    for r in list(rules or []):
+        if not isinstance(r, dict):
+            continue
+        r = normalize_create_rule_record(r)
+        if r.get("scope") == CREATE_RULE_SCOPE_UNIVERSAL:
+            universal.append(r)
+        else:
+            r["scope"] = CREATE_RULE_SCOPE_GAME
+            game.append(r)
+    _save_universal_create_rules(universal)
+    path = unnecessary_rules_path(profile_dir)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _atomic_write_text(path, json.dumps({"version": 1, "rules": game}, indent=2), encoding="utf-8")
+
+def load_unnecessary_safe(profile_dir):
+    data = _load_json_dict(unnecessary_safe_path(profile_dir), {"paths": []})
+    return set(str(x) for x in data.get("paths", []) if str(x).strip())
+
+def save_unnecessary_safe(profile_dir, values):
+    path = unnecessary_safe_path(profile_dir)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _atomic_write_text(path, json.dumps({"paths": sorted(set(map(str, values or [])))}, indent=2), encoding="utf-8")
+
+def _dump_filename_suffix(path):
+    stem = Path(path).stem
+    parts = stem.split("_")
+    return parts[-1] if len(parts) >= 3 else ""
+
+def _tiny_average_hash(path, size=8):
+    if not PIL_AVAILABLE:
+        return ""
+    try:
+        with Image.open(path) as im:
+            im = im.convert("L").resize((size, size), Image.Resampling.BILINEAR)
+            values = list(im.getdata())
+        avg = sum(values) / max(1, len(values))
+        bits = ''.join('1' if v >= avg else '0' for v in values)
+        return f"{int(bits, 2):0{size*size//4}x}"
+    except Exception:
+        return ""
+
+def _hash_distance_hex(a, b):
+    try:
+        return (int(str(a), 16) ^ int(str(b), 16)).bit_count()
+    except Exception:
+        return 999
+
+_GENERIC_FILENAME_DIMENSIONS_RE = re.compile(r"(?<!\d)(\d{1,5})x(\d{1,5})(?!\d)", re.IGNORECASE)
+
+def _image_dimensions_from_filename(path):
+    """Fast best-effort dimensions from common emulator dump filenames."""
+    name = Path(path).name
+    m = _DOLPHIN_DUMP_DIMENSIONS_RE.match(name)
+    if m:
+        try:
+            return int(m.group(1)), int(m.group(2))
+        except Exception:
+            return None
+    m = _GENERIC_FILENAME_DIMENSIONS_RE.search(name)
+    if m:
+        try:
+            w, h = int(m.group(1)), int(m.group(2))
+            if 1 <= w <= 16384 and 1 <= h <= 16384:
+                return w, h
+        except Exception:
+            return None
+    return None
+
+def _image_dimensions_fast(path):
+    dim = _image_dimensions_from_filename(path)
+    if dim:
+        return dim
+    if not PIL_AVAILABLE:
+        return None
+    try:
+        with Image.open(path) as im:
+            return tuple(im.size)
+    except Exception:
+        return None
+
+def build_unnecessary_rule_from_examples(paths, profile_name=""):
+    examples = [Path(p) for p in paths if Path(p).is_file()]
+    if not examples:
+        raise ValueError("Select at least one active dump first.")
+    dims = []
+    suffixes = []
+    hashes = []
+    for p in examples:
+        dim = _image_dimensions_fast(p)
+        if dim:
+            dims.append(f"{dim[0]}x{dim[1]}")
+        suffix = _dump_filename_suffix(p)
+        if suffix:
+            suffixes.append(suffix)
+        h = _tiny_average_hash(p)
+        if h:
+            hashes.append(h)
+    if not dims:
+        raise ValueError("Could not read image dimensions from the selected dumps.")
+    dim_counts = {d: dims.count(d) for d in set(dims)}
+    suffix_counts = {x: suffixes.count(x) for x in set(suffixes)}
+    main_dim = max(dim_counts, key=dim_counts.get)
+    main_suffix = max(suffix_counts, key=suffix_counts.get) if suffix_counts else ""
+    timestamp = time.strftime("%Y-%m-%dT%H:%M:%S")
+    return {
+        "id": "rule_" + uuid.uuid4().hex[:12],
+        "name": f"{profile_name or 'Game'} rule {main_dim}".strip(),
+        "created_at": timestamp,
+        "enabled": True,
+        "approved_auto_quarantine": False,
+        "action": "warn",
+        "scope": CREATE_RULE_SCOPE_GAME,
+        "color_kind": CREATE_RULE_COLOR_ANY,
+        "dimensions": sorted(dim_counts.keys()),
+        "filename_suffixes": sorted(suffix_counts.keys()),
+        "sample_hashes": hashes[:64],
+        "hash_distance": 12,
+        "example_count": len(examples),
+    }
+
+
+
+def build_manual_resolution_rule(dimensions_text, suffixes_text="", profile_name="", action="warn", scope="game", color_kind="any", type_kind="any"):
+    """Create a custom rule from user fields: scope, action, resolution, type and color.
+
+    Rules are game-specific by default.  Universal is optional only when the user
+    explicitly selects it.  Resolution is optional when Type or Color is selected.
+    """
+    dims = []
+    resolution_text = str(dimensions_text or "").strip()
+    if resolution_text.casefold() in {"any", "*", "all"}:
+        resolution_text = ""
+    for part in re.split(r"[,;\n\s]+", resolution_text):
+        part = part.strip().lower()
+        if not part:
+            continue
+        if part in {"any", "*", "all"}:
+            # Explicit Any can be mixed with other UI state but does not constrain resolution.
+            continue
+        m = re.match(r"^(\d{1,5})x(\d{1,5})$", part)
+        if not m:
+            raise ValueError(f"Invalid resolution: {part}. Choose Resolution = Any, or use WIDTHxHEIGHT such as 640x368.")
+        w, h = int(m.group(1)), int(m.group(2))
+        if w <= 0 or h <= 0 or w > 16384 or h > 16384:
+            raise ValueError(f"Resolution out of range: {part}")
+        dims.append(f"{w}x{h}")
+    color_kind = str(color_kind or CREATE_RULE_COLOR_ANY).strip().lower().replace(" ", "_")
+    if color_kind in {"transparent", "empty_transparent", "fully_transparent"}:
+        color_kind = CREATE_RULE_COLOR_EMPTY
+    elif color_kind in {"totally_black", "solid_black", "black"}:
+        color_kind = CREATE_RULE_COLOR_BLACK
+    elif color_kind in {"totally_white", "solid_white", "white"}:
+        color_kind = CREATE_RULE_COLOR_WHITE
+    elif color_kind in {"sparse_alpha", "tiny_mask", "tiny_sparse_alpha", "sparse_alpha_mask", "alpha_mask"}:
+        # Backward compatibility for old v11.10.59 color rules.
+        color_kind = CREATE_RULE_COLOR_SPARSE_ALPHA
+    elif color_kind not in {CREATE_RULE_COLOR_ANY, CREATE_RULE_COLOR_EMPTY, CREATE_RULE_COLOR_BLACK, CREATE_RULE_COLOR_WHITE, CREATE_RULE_COLOR_SPARSE_ALPHA}:
+        color_kind = CREATE_RULE_COLOR_ANY
+    type_kind = normalize_create_rule_type(type_kind)
+    if not dims and color_kind == CREATE_RULE_COLOR_ANY and type_kind == CREATE_RULE_TYPE_ANY:
+        raise ValueError("Enter at least one resolution, choose a Type, or choose a Color condition.")
+    suffixes = []
+    for part in re.split(r"[,;\n\s]+", str(suffixes_text or "")):
+        part = part.strip()
+        if part:
+            suffixes.append(part)
+    action = normalize_create_rule_action(action)
+    scope = CREATE_RULE_SCOPE_UNIVERSAL if str(scope or "").strip().lower() in {"universal", "global", "all"} else CREATE_RULE_SCOPE_GAME
+    timestamp = time.strftime("%Y-%m-%dT%H:%M:%S")
+    parts = []
+    if dims:
+        parts.append('/'.join(sorted(set(dims))))
+    if type_kind != CREATE_RULE_TYPE_ANY:
+        parts.append(CREATE_RULE_TYPE_LABELS.get(type_kind, type_kind))
+    if color_kind != CREATE_RULE_COLOR_ANY:
+        parts.append(CREATE_RULE_COLOR_LABELS.get(color_kind, color_kind))
+    rule_name = f"{profile_name or 'Game'} custom {' + '.join(parts) if parts else 'Any'}".strip()
+    return {
+        "id": "rule_" + uuid.uuid4().hex[:12],
+        "name": rule_name,
+        "created_at": timestamp,
+        "enabled": True,
+        "approved_auto_quarantine": action == CREATE_RULE_ACTION_QUARANTINE,
+        "action": action,
+        "scope": scope,
+        "type_kind": type_kind,
+        "color_kind": color_kind,
+        "dimensions": sorted(set(dims)),
+        "filename_suffixes": sorted(set(suffixes)),
+        "sample_hashes": [],
+        "hash_distance": 0,
+        "example_count": 0,
+        "manual_resolution_rule": True,
+    }
+
+
+def _compile_unnecessary_rule(rule):
+    return {
+        "dims": set(map(str, rule.get("dimensions") or [])),
+        "suffixes": set(map(str, rule.get("filename_suffixes") or [])),
+        "sample_hashes": [str(h) for h in rule.get("sample_hashes") or [] if str(h)],
+        "hash_distance": int(rule.get("hash_distance", 12) or 12),
+        "color_kind": str(rule.get("color_kind") or CREATE_RULE_COLOR_ANY),
+        "type_kind": normalize_create_rule_type(rule.get("type_kind") or rule.get("type")),
+        "scope": str(rule.get("scope") or CREATE_RULE_SCOPE_GAME),
+    }
+
+
+def _is_sparse_alpha_mask_rgba(rgba):
+    """Detect the tiny near-empty alpha/mask dumps seen in Dolphin XR.
+
+    Example: Super Mario Strikers can dump hundreds of thousands of 80x80 RGBA
+    files where almost every pixel is transparent and only one or two neutral
+    alpha-encoded pixels remain. These are not useful texture inputs and should
+    be handled by Create Rules, not broad legacy cleanup.
+    """
+    try:
+        width, height = rgba.size
+        if width < 8 or height < 8 or width > 128 or height > 128:
+            return False
+        pixels = list(rgba.getdata())
+        total = max(1, len(pixels))
+        visible = [(r, g, b, a) for r, g, b, a in pixels if a > 8]
+        visible_count = len(visible)
+        if visible_count <= 0:
+            return False
+        visible_ratio = visible_count / total
+        if visible_ratio > 0.12:
+            return False
+        neutral = alpha_encoded = bright_or_mask = 0
+        rgba_levels = set()
+        for r, g, b, a in visible:
+            if max(r, g, b) - min(r, g, b) <= 3:
+                neutral += 1
+            if abs(r - a) <= 3 and abs(g - a) <= 3 and abs(b - a) <= 3:
+                alpha_encoded += 1
+            if max(r, g, b) >= 96 or a >= 96:
+                bright_or_mask += 1
+            rgba_levels.add((r >> 4, g >> 4, b >> 4, a >> 4))
+            if len(rgba_levels) > 24:
+                return False
+        vc = max(1, visible_count)
+        return (neutral / vc) >= 0.98 and (alpha_encoded / vc) >= 0.92 and (bright_or_mask / vc) >= 0.50
+    except Exception:
+        return False
+
+def _create_rule_color_kind_for_image(path):
+    """Return empty/black/white/other using conservative sampling.
+
+    Black or white matches are intentionally rejected when the texture carries
+    useful non-empty alpha detail, protecting glyphs, masks and overlays.
+    """
+    if not PIL_AVAILABLE:
+        return "unknown"
+    try:
+        with Image.open(path) as im:
+            rgba = im.convert("RGBA")
+            alpha = rgba.getchannel("A")
+            alpha_min, alpha_max = alpha.getextrema()
+            if alpha_max == 0:
+                return CREATE_RULE_COLOR_EMPTY
+            if _is_sparse_alpha_mask_rgba(rgba):
+                return CREATE_RULE_COLOR_SPARSE_ALPHA
+            # Protect alpha glyphs/masks: visible alpha detail over black/white RGB
+            # can be a real texture even when the RGB appears blank.
+            if alpha_min < 255 and alpha_max > 0:
+                return "alpha_detail"
+            sample = rgba.copy()
+            sample.thumbnail((96, 96), Image.Resampling.BOX)
+            pixels = [(r,g,b,a) for r,g,b,a in sample.getdata() if a > 8]
+            if not pixels:
+                return CREATE_RULE_COLOR_EMPTY
+            count = len(pixels)
+            black = sum(1 for r,g,b,a in pixels if max(r,g,b) <= 3) / count
+            white = sum(1 for r,g,b,a in pixels if min(r,g,b) >= 252) / count
+            if black >= 0.999:
+                return CREATE_RULE_COLOR_BLACK
+            if white >= 0.999:
+                return CREATE_RULE_COLOR_WHITE
+            return "other"
+    except Exception:
+        return "unknown"
+
+
+def _create_rule_type_kind_for_image(path):
+    """Return a high-level dump type for Custom Rules.
+
+    This is intentionally conservative.  Sparse alpha is detected from actual
+    alpha content.  Cinematic EFB is a geometry/type hint for large screen-like
+    Dolphin framebuffer/cutscene candidates; users can combine it with an exact
+    Resolution to keep matching fast and game-specific.
+    """
+    try:
+        color = _create_rule_color_kind_for_image(path)
+        if color == CREATE_RULE_COLOR_SPARSE_ALPHA:
+            return CREATE_RULE_TYPE_SPARSE_ALPHA
+        dim = _image_dimensions_fast(path)
+        if not dim:
+            return CREATE_RULE_TYPE_ANY
+        width, height = int(dim[0]), int(dim[1])
+        aspect = width / max(1, height)
+        named = _dolphin_dump_dimensions(path) is not None
+        screen_like = (width >= 256 and height >= 160 and (1.15 <= aspect <= 1.95))
+        non_power_or_named = named or (not _is_power_of_two(width) or not _is_power_of_two(height))
+        if screen_like and non_power_or_named:
+            return CREATE_RULE_TYPE_CINEMATIC_EFB
+    except Exception:
+        pass
+    return CREATE_RULE_TYPE_ANY
+
+def match_unnecessary_rule_compiled(path, rule, compiled=None, safe_set=None):
+    """Fast Create Rules matcher that reuses precompiled rule fields.
+
+    Used by the live watcher path so approved rules can quarantine matching
+    restart/cutscene dumps immediately without running a full dump-folder scan.
+    """
+    path = Path(path)
+    if safe_set and str(path) in safe_set:
+        return False, "marked safe"
+    if not rule.get("enabled", True):
+        return False, "rule disabled"
+    compiled = compiled or _compile_unnecessary_rule(rule)
+    dim = _image_dimensions_fast(path)
+    if not dim:
+        return False, "cannot read image"
+    dim_text = f"{dim[0]}x{dim[1]}"
+    if compiled["dims"] and dim_text not in compiled["dims"]:
+        return False, f"size {dim_text} not in rule"
+    suffix = _dump_filename_suffix(path)
+    if compiled["suffixes"] and suffix not in compiled["suffixes"]:
+        return False, f"suffix {suffix!r} not in rule"
+    color_kind = str(compiled.get("color_kind") or CREATE_RULE_COLOR_ANY)
+    if color_kind != CREATE_RULE_COLOR_ANY:
+        actual_color = _create_rule_color_kind_for_image(path)
+        if actual_color != color_kind:
+            return False, f"color {actual_color!r} not {color_kind!r}"
+    type_kind = normalize_create_rule_type(compiled.get("type_kind"))
+    if type_kind != CREATE_RULE_TYPE_ANY:
+        actual_type = _create_rule_type_kind_for_image(path)
+        if actual_type != type_kind:
+            return False, f"type {actual_type!r} not {type_kind!r}"
+    sample_hashes = compiled["sample_hashes"]
+    if sample_hashes:
+        h = _tiny_average_hash(path)
+        if not h:
+            return False, "hash failed"
+        limit = compiled["hash_distance"]
+        best = min((_hash_distance_hex(h, x) for x in sample_hashes), default=999)
+        if best > limit:
+            return False, f"visual hash distance {best} > {limit}"
+        color_note = "" if str(rule.get("color_kind") or CREATE_RULE_COLOR_ANY) == CREATE_RULE_COLOR_ANY else f", color={CREATE_RULE_COLOR_LABELS.get(str(rule.get('color_kind')), rule.get('color_kind'))}"
+        type_note = "" if normalize_create_rule_type(rule.get("type_kind")) == CREATE_RULE_TYPE_ANY else f", type={CREATE_RULE_TYPE_LABELS.get(normalize_create_rule_type(rule.get('type_kind')), rule.get('type_kind'))}"
+        return True, f"matched {rule.get('name','Create Rule')} ({dim_text}{type_note}{color_note}, hash distance {best})"
+    color_note = "" if str(rule.get("color_kind") or CREATE_RULE_COLOR_ANY) == CREATE_RULE_COLOR_ANY else f", color={CREATE_RULE_COLOR_LABELS.get(str(rule.get('color_kind')), rule.get('color_kind'))}"
+    type_note = "" if normalize_create_rule_type(rule.get("type_kind")) == CREATE_RULE_TYPE_ANY else f", type={CREATE_RULE_TYPE_LABELS.get(normalize_create_rule_type(rule.get('type_kind')), rule.get('type_kind'))}"
+    return True, f"matched {rule.get('name','Create Rule')} ({dim_text}{type_note}{color_note})"
+
+
+def match_unnecessary_rule(path, rule, safe_set=None):
+    return match_unnecessary_rule_compiled(path, rule, None, safe_set)
+
+
+def _fast_prefilter_unnecessary_rule(path, compiled):
+    dim = _image_dimensions_from_filename(path)
+    if dim:
+        dim_text = f"{dim[0]}x{dim[1]}"
+        if compiled.get("dims") and dim_text not in compiled["dims"]:
+            return False
+    suffixes = compiled.get("suffixes") or set()
+    if suffixes and _dump_filename_suffix(path) not in suffixes:
+        return False
+    return True
+
+
+def find_unnecessary_rule_matches(dump_folder, profile_dir, rule=None, rules=None, process_tmp=True, stop_event=None):
+    dump_folder = Path(dump_folder)
+    safe = load_unnecessary_safe(profile_dir)
+    raw_rules = [rule] if rule is not None else list(rules if rules is not None else load_unnecessary_dump_rules(profile_dir))
+    rule_list = []
+    for r in raw_rules:
+        if isinstance(r, dict) and r.get("enabled", True):
+            rule_list.append((r, _compile_unnecessary_rule(r)))
+    matches = []
+    scanned = 0
+    if not rule_list:
+        return {"matches": matches, "scanned": scanned}
+    # Protect/include rules must be evaluated first in startup/full scans too.
+    rule_list.sort(key=lambda item: 0 if normalize_create_rule_action(item[0]) == CREATE_RULE_ACTION_INCLUDE else 1)
+    for p in dump_folder.rglob("*"):
+        if stop_event is not None and stop_event.is_set():
+            break
+        if not p.is_file() or is_inside_alpha_output_folder(p, dump_folder):
+            continue
+        if any(part in QUARANTINE_ROOT_NAMES for part in p.parts):
+            continue
+        if not is_image_like(p, process_tmp):
+            continue
+        scanned += 1
+        p_text = str(p)
+        if p_text in safe:
+            continue
+        for r, compiled in rule_list:
+            # Cheap filename prefilter avoids opening thousands of unrelated textures.
+            if not _fast_prefilter_unnecessary_rule(p, compiled):
+                continue
+            ok, reason = match_unnecessary_rule(p, r, safe)
+            if ok:
+                action = normalize_create_rule_action(r)
+                if action == CREATE_RULE_ACTION_INCLUDE:
+                    category = "create_rule_include"
+                elif action == CREATE_RULE_ACTION_EXCLUDE:
+                    category = "create_rule_exclude"
+                else:
+                    category = "unnecessary_pattern"
+                matches.append((p, category, reason))
+                break
+    return {"matches": matches, "scanned": scanned}
+
+
+def find_unnecessary_rule_matches_for_paths(paths, profile_dir, rule=None, rules=None, process_tmp=True, stop_event=None, safe_set=None, compiled_rules=None):
+    """Apply Create Rules to a supplied file list instead of rescanning the tree.
+
+    This is the live fast path used while watching: only newly discovered dumps
+    are tested, so approved rules can quarantine repeated restart/cutscene dumps
+    before they enter HIGH priority without slowing large queues.
+    """
+    safe = safe_set if safe_set is not None else load_unnecessary_safe(profile_dir)
+    if compiled_rules is not None:
+        rule_list = list(compiled_rules)
+    else:
+        raw_rules = [rule] if rule is not None else list(rules if rules is not None else load_unnecessary_dump_rules(profile_dir))
+        rule_list = []
+        for r in raw_rules:
+            if isinstance(r, dict) and r.get("enabled", True):
+                r = normalize_create_rule_record(r)
+                rule_list.append((r, _compile_unnecessary_rule(r)))
+        rule_list.sort(key=lambda item: 0 if normalize_create_rule_action(item[0]) == CREATE_RULE_ACTION_INCLUDE else 1)
+    matches = []
+    scanned = 0
+    if not rule_list:
+        return {"matches": matches, "scanned": scanned}
+    for p in list(paths or []):
+        if stop_event is not None and stop_event.is_set():
+            break
+        p = Path(p)
+        if not p.is_file():
+            continue
+        if any(part in QUARANTINE_ROOT_NAMES for part in p.parts):
+            continue
+        if not is_image_like(p, process_tmp):
+            continue
+        scanned += 1
+        p_text = str(p)
+        if p_text in safe:
+            continue
+        for r, compiled in rule_list:
+            if not _fast_prefilter_unnecessary_rule(p, compiled):
+                continue
+            ok, reason = match_unnecessary_rule_compiled(p, r, compiled, safe)
+            if ok:
+                action = normalize_create_rule_action(r)
+                if action == CREATE_RULE_ACTION_INCLUDE:
+                    category = "create_rule_include"
+                elif action == CREATE_RULE_ACTION_EXCLUDE:
+                    category = "create_rule_exclude"
+                else:
+                    category = "unnecessary_pattern"
+                matches.append((p, category, reason))
+                break
+    return {"matches": matches, "scanned": scanned}
+
+
+def summarize_suspicious_dump_groups(paths):
+    """Cheap warning only: many files sharing the same large geometry/suffix."""
+    groups = {}
+    for p in paths:
+        try:
+            name = Path(p).name
+            m = re.match(r"^tex\d*_(\d+)x(\d+)_", name, re.IGNORECASE)
+            if not m:
+                continue
+            w, h = int(m.group(1)), int(m.group(2))
+            if w < 512 or h < 256:
+                continue
+            suffix = _dump_filename_suffix(p)
+            key = (w, h, suffix)
+            groups[key] = groups.get(key, 0) + 1
+        except Exception:
+            continue
+    if not groups:
+        return None
+    key, count = max(groups.items(), key=lambda item: item[1])
+    if count >= 500:
+        w, h, suffix = key
+        return {"count": count, "width": w, "height": h, "suffix": suffix, "message": f"Highly suspected repeated dump pattern: {count:,} similar {w}x{h} dumps"}
+    return None
+
+
 class Worker:
     def __init__(self, cfg, log_q, stop_event, force_scan_event, force_missing_event, stats):
-        self.cfg = cfg
+        self.cfg = texture_core.normalize_settings(cfg)
         self.log_q = log_q
         self.stop_event = stop_event
         self.force_scan_event = force_scan_event
@@ -3029,22 +4592,37 @@ class Worker:
         self._workflow_template_cache = {}
         self.profile_dir = Path(cfg.get("profile_dir") or DATA_DIR)
         self.texture_preset_overrides = load_texture_preset_overrides(self.profile_dir)
+        self.texture_resolution_overrides = load_texture_resolution_overrides(self.profile_dir)
+        self.texture_material_overrides = load_texture_material_overrides(self.profile_dir)
+        # Explicit Texture Manager re-creation needs a per-file, immutable snapshot.
+        # This bypasses stale per-profile GUI/worker state without affecting the
+        # normal game-wide detail settings or any other profile.
+        self.force_recreate_paths = set()
+        self.forced_selected_detail_settings = {}
         self.processed_log = Path(cfg.get("processed_log") or (DATA_DIR / "processed.txt"))
         self.processed = set()
         if self.processed_log.exists():
             self.processed = {x.strip() for x in self.processed_log.read_text(encoding="utf-8").splitlines() if x.strip()}
-        self.cache_index = load_cache_index()
+        # The SHA1 cache itself is addressed directly by digest filename.  The
+        # optional JSON index is metadata-only and can grow very large, so avoid
+        # loading it into RAM during normal watching.
+        self.cache_index = {}
         self.vram_paused = False
         self.comfy_paused = False
         self.known_files = set()
+        # Missing-output recovery walks the existing live index in small batches.
+        # This avoids a second recursive Dump-folder scan (and sort) every 30s.
+        self._missing_check_paths = []
+        self._missing_check_cursor = 0
         # Queue lanes, from highest to lowest priority:
         # Texture Manager requests -> newly dumped / missing outputs -> initial backlog.
         # A lock is required because Texture Manager actions run on the Tk UI thread
         # while the worker consumes tasks on its background thread.
         self.queue_lock = threading.RLock()
-        self.manager_q = []
-        self.high_q = []
-        self.low_q = []
+        self.manager_q = deque()
+        self.high_q = deque()
+        self.low_q = deque()
+        self._queue_stats_last_update = 0.0
         # A texture interrupted by a backend crash may be retried once after
         # the watchdog restarts the API. Per-file counts prevent crash loops.
         self.backend_outage_retries = {}
@@ -3053,6 +4631,7 @@ class Worker:
         # them after workflow/model/backend fixes, but they must not be requeued
         # forever by the live scanner or Batch Queue will never advance.
         self.failed_this_session = set()
+        self.no_output_terminal_this_session = set()
         # Auto EFB/cutscene quarantine state. Candidates are classified before
         # they enter the processing queues, then moved in bulk to avoid per-file
         # manifest rewrites and UI/log overhead when games dump thousands of buffers.
@@ -3060,6 +4639,13 @@ class Worker:
         self._live_buffer_candidates = {}
         self._live_buffer_last_candidate_at = 0.0
         self._duckstation_duplicate_seen = {}
+        self._queue_idle_since = None
+        self._comfy_freed_for_current_idle = False
+        # Approved Create Rules are applied both at startup and live while watching.
+        # Cache by rule/safe-file mtime so the fast path does not reload JSON on every scan.
+        self._create_rules_cache_key = None
+        self._create_rules_cache = []
+        self._create_rules_safe_cache = set()
 
     def log(self, msg):
         self.log_q.put(msg)
@@ -3155,21 +4741,32 @@ class Worker:
         stp_guard_status = self.quarantine_matching_stp_texpage_before_process(path)
         if stp_guard_status:
             return stp_guard_status
+        create_rule_guard_status = self.create_rules_guard_before_process(path)
+        if create_rule_guard_status:
+            return create_rule_guard_status
         if self.cfg.get("emulator") == "Azahar / Citra" and self.cfg.get("auto_sync_azahar_pack_json", True):
             sync_azahar_pack_json(dump_folder, load_folder, self.log)
 
         alpha = self.cfg.get("preserve_alpha", True) and has_alpha(path)
         out_path = output_path_for_input(path, dump_folder, load_folder)
         out_path.parent.mkdir(parents=True, exist_ok=True)
+        if self.cfg.get("skip_tiny_textures_before_comfy", True):
+            dim = _image_dimensions_fast(path)
+            min_side = max(1, int(self.cfg.get("tiny_texture_min_side", 16) or 16))
+            if dim and (int(dim[0]) < min_side or int(dim[1]) < min_side):
+                self.no_output_terminal_this_session.add(str(path))
+                self.stats["tiny_textures_skipped"] = self.stats.get("tiny_textures_skipped", 0) + 1
+                self.log(f"Tiny texture skipped before ComfyUI: {path.name} ({dim[0]}x{dim[1]}, min side {min_side})")
+                return "tiny_texture_skipped"
         self.stats["current_input_path"] = str(path)
         self.stats["current_output_path"] = ""
         self.stats["current_texture_stage"] = "Preparing"
         self.stats["current_texture_started_at"] = time.time()
 
-        if str(self.cfg.get("emulator") or "").strip() == "Dolphin" and self.cfg.get("skip_sparse_alpha_masks", True):
+        if str(self.cfg.get("emulator") or "").strip() == "Dolphin" and self.cfg.get("skip_sparse_alpha_masks", False):
             is_sparse_mask, sparse_reason = detect_sparse_alpha_mask_dump(path, self.cfg)
             if is_sparse_mask:
-                if self.cfg.get("auto_quarantine_sparse_alpha_masks_on_start", True):
+                if self.cfg.get("auto_quarantine_sparse_alpha_masks_on_start", False):
                     try:
                         moved, failures = self._bulk_quarantine_sparse_alpha_masks(
                             [(path, "sparse_alpha_mask", sparse_reason)], "sparse-alpha-live"
@@ -3191,14 +4788,14 @@ class Worker:
             self.stats["exceptions_skipped"] = self.stats.get("exceptions_skipped", 0) + 1
             return "exception_skipped"
 
-        if str(self.cfg.get("emulator") or "").strip() in AUTO_BUFFER_QUARANTINE_EMULATORS and self.cfg.get("skip_dynamic_efb_postprocess", True):
+        if str(self.cfg.get("emulator") or "").strip() in AUTO_BUFFER_QUARANTINE_EMULATORS and self.cfg.get("skip_dynamic_efb_postprocess", False):
             is_dynamic, reason = detect_dynamic_efb_postprocess_dump(path, self.cfg)
             if is_dynamic:
                 self.stats["cutscene_buffers_skipped"] = self.stats.get("cutscene_buffers_skipped", 0) + 1
                 self.log(f"Dynamic EFB/post-processing dump skipped and KEPT: {path.name} ({reason})")
                 return "dynamic_efb_skipped"
 
-        if str(self.cfg.get("emulator") or "").strip() in AUTO_BUFFER_QUARANTINE_EMULATORS and self.cfg.get("skip_cutscene_buffers", True):
+        if str(self.cfg.get("emulator") or "").strip() in AUTO_BUFFER_QUARANTINE_EMULATORS and self.cfg.get("skip_cutscene_buffers", False):
             is_buffer, reason = detect_cutscene_buffer(path, self.cfg, include_dynamic=False)
             if is_buffer:
                 self.stats["cutscene_buffers_skipped"] = self.stats.get("cutscene_buffers_skipped", 0) + 1
@@ -3214,22 +4811,46 @@ class Worker:
                 return "cutscene_buffer_skipped"
 
         preset = effective_texture_preset(path, self.cfg, self.texture_preset_overrides)
+        target_policy = effective_target_resolution_policy(path, self.cfg, self.texture_resolution_overrides)
+        explicit_4k = (self.texture_resolution_overrides.get(
+            texture_override_key(path, self.cfg.get("dump_folder", ""))) == "4K")
+        detail_style, material_type = effective_material_detail_settings(path, self.cfg, self.texture_material_overrides)
+        resolved_path = str(path.resolve())
+        force_recreate = resolved_path in self.force_recreate_paths
+        selected_detail = self.forced_selected_detail_settings.get(resolved_path)
+        if selected_detail is not None:
+            style_override = selected_detail.get("style")
+            material_override = selected_detail.get("material")
+            if style_override in DETAIL_STYLE_OPTIONS:
+                detail_style = style_override
+            if material_override in MATERIAL_TYPE_OPTIONS:
+                material_type = material_override
         self.stats["current_faithfulness_preset"] = preset
         self.log(f"Processing: {path.name} [{preset}]")
+        if force_recreate:
+            self.log(f"FORCE RECREATE: {path.name} -> {out_path} (existing output preserved until success; cache bypassed)")
+        self.log(f"Effective detail: {detail_style} / {material_type} "
+                 f"(selection override={'yes' if selected_detail is not None else 'no'}; "
+                 f"force-recreate={'yes' if force_recreate else 'no'})")
 
-        if self.cfg.get("ignore_existing_silently", True) and out_path.exists() and not self.cfg.get("overwrite", False):
+        if (not force_recreate and self.cfg.get("ignore_existing_silently", True)
+                and out_path.exists() and not self.cfg.get("overwrite", False)):
             return "ignored_existing"
 
         digest = sha1_file(path) if self.cfg.get("enable_hash_cache", True) else None
         if digest:
             _wp = find_workflow_profile(preset)
             _fp = workflow_profile_fingerprint(_wp) if _wp else preset
-            digest = hashlib.sha1(f"{digest}|{preset}|{_fp}".encode("utf-8")).hexdigest()
-        if digest and self.restore_from_cache_if_possible(digest, out_path):
+            cache_identity = f"{digest}|{preset}|{_fp}|res-v3:{target_policy}:explicit4k={explicit_4k}:min4k={self.cfg.get('min_source_size_for_4k', 256)}:maxsr={self.cfg.get('max_ai_super_resolution_pixels', 16777216)}"
+            # Preserve previous version's cache entries in normal Faithful mode.
+            if detail_style != "Faithful":
+                cache_identity += f"|material-v4:{detail_style}:{material_type}:small={self.cfg.get('small_texture_detail_boost', True)}:structure={self.cfg.get('preserve_material_structure', False)}:edge={self.cfg.get('edge_guided_contours', False)}"
+            digest = hashlib.sha1(cache_identity.encode("utf-8")).hexdigest()
+        if digest and not force_recreate and self.restore_from_cache_if_possible(digest, out_path):
             self.stats["current_output_path"] = str(out_path)
             self.stats["current_texture_stage"] = "Restored from cache"
             return "cache_hit_restored"
-        if out_path.exists() and not self.cfg.get("overwrite", False):
+        if not force_recreate and out_path.exists() and not self.cfg.get("overwrite", False):
             return "skip_exists"
 
         self.stats["current_texture_stage"] = "Waiting for ComfyUI / VRAM"
@@ -3255,8 +4876,36 @@ class Worker:
         load_node = str(workflow_profile.get("load_node") or "1")
         save_node = str(workflow_profile.get("save_node") or "4")
         set_node_input(workflow, load_node, "image", uploaded)
+        if detail_style != "Faithful":
+            dims = _image_dimensions_fast(path)
+            if dims is None:
+                with Image.open(path) as source_for_detail:
+                    dims = source_for_detail.size
+            detail_info = enhance_rgb_workflow_material_detail(
+                workflow, detail_style, material_type, source_size=dims,
+                small_texture_boost=bool(self.cfg.get("small_texture_detail_boost", True))
+            ) if preset in BUILTIN_WORKFLOW_PROFILE_NAMES else {"applied": False, "reason": "custom RGB workflow unchanged"}
+            if detail_info.get("applied"):
+                self.log(f"Material recovery [{detail_style}/{material_type}]: "
+                         f"steps={detail_info['steps']}, denoise={detail_info['denoise']}, "
+                         f"ControlNet={detail_info['control_strength']}")
+            else:
+                self.log(f"Material recovery [{detail_style}/{material_type}] skipped: {detail_info['reason']}")
         if save_node:
             set_node_input(workflow, save_node, "filename_prefix", "dolphin_auto/" + path.stem)
+
+        # Audit the exact graph sent to ComfyUI, not the static preset JSON.
+        actual_sampler = [n for n in workflow.values() if isinstance(n, dict) and n.get("class_type") == "KSampler"]
+        if detail_style != "Faithful" and preset in BUILTIN_WORKFLOW_PROFILE_NAMES:
+            if not detail_info.get("applied") and material_type not in ("UI / Text", "Mixed Atlas"):
+                raise WorkflowValidationError(
+                    f"Selected detail style {detail_style!r} was not applied to the RGB API: "
+                    f"{detail_info.get('reason', 'unknown reason')}. Refusing to silently use the faithful graph."
+                )
+        if actual_sampler:
+            sampling = actual_sampler[0].get("inputs", {})
+            self.log(f"Submitted workflow settings: steps={sampling.get('steps')}, "
+                     f"denoise={sampling.get('denoise')}, style={detail_style}, material={material_type}")
 
         self.stats["comfy_jobs"] += 1
         if preset in BUILTIN_WORKFLOW_PROFILE_NAMES:
@@ -3273,6 +4922,19 @@ class Worker:
 
         temp_png = TEMP_DIR / f"out_{uuid.uuid4().hex}.png"
         download_output(self.cfg["comfy_url"], img_info, temp_png)
+        if detail_style != "Faithful":
+            lock = apply_material_structure_lock(
+                path, temp_png, detail_style, material_type,
+                enabled=bool(self.cfg.get("preserve_material_structure", False)))
+            self.log(f"Material Structure Lock: {('applied' if lock['applied'] else 'skipped')} "
+                     f"({lock['reason']}; strength={lock['strength']:.2f}; "
+                     f"mean_rgb_delta={lock.get('mean_abs_rgb_change', 0.0):.4f}; "
+                     f"alpha={lock.get('input_alpha')}/{lock.get('output_alpha')})")
+            if bool(self.cfg.get("edge_guided_contours", False)):
+                guide = apply_edge_guided_material_contours(path, temp_png, detail_style, material_type)
+                self.log(f"Material Edge Guide: {('applied' if guide['applied'] else 'skipped')} "
+                         f"({guide['reason']}; source_edges={guide['edge_coverage_pct']:.1f}%, "
+                         f"mean_rgb_delta={guide['mean_abs_rgb_change']:.4f})")
         alpha_temp_png = None
         if alpha:
             if self.cfg.get("enable_separate_alpha_workflow", False) and self.cfg.get("alpha_workflow_api_json"):
@@ -3296,7 +4958,8 @@ class Worker:
                             int(self.cfg.get("alpha_load_image_node_id", 1)),
                             int(self.cfg.get("alpha_save_image_node_id", 5)),
                             "alpha_auto/" + path.stem,
-                            int(self.cfg.get("timeout_seconds", 900))
+                            int(self.cfg.get("timeout_seconds", 900)),
+                            comfy_start_file=str(self.cfg.get("comfy_start_file", "") or "")
                         )
                         if alpha_temp_png and alpha_temp_png.exists():
                             apply_alpha_image_to_rgba(
@@ -3320,23 +4983,134 @@ class Worker:
             if self.cfg.get("fix_alpha_edge_bleed", True):
                 alpha_edge_bleed_png(temp_png, int(self.cfg.get("alpha_bleed_iterations", 1)), int(self.cfg.get("alpha_edge_threshold", 32)))
 
+        self.stats["current_texture_stage"] = "Enhancing output resolution"
+        source_dimensions = _image_dimensions_fast(path)
+        if source_dimensions is None:
+            with Image.open(path) as input_image:
+                source_dimensions = input_image.size
+        def _run_detail_sr(base_png, requested_preset):
+            model_name = sr_upscale_model_from_workflow(workflow_profile)
+            detail_api = make_detail_sr_api_workflow(model_name)
+            return run_comfy_image_workflow_to_file(
+                self.cfg["comfy_url"], detail_api, base_png, "1", "4",
+                "faithful_auto/detail_sr", int(self.cfg.get("timeout_seconds", 900)),
+                str(self.cfg.get("comfy_start_file", ""))
+            )
+        res_meta = perform_optional_detail_super_resolution(
+            temp_png, source_dimensions, target_policy, preset, self.cfg,
+            run_sr=_run_detail_sr, logger=self.log, force_4k=explicit_4k
+        )
+        self.log(f"Output resolution [{target_policy}]: {res_meta['size'][0]}x{res_meta['size'][1]}; "
+                 f"additional AI detail={'yes' if res_meta['ai_detail_pass'] else 'no'}")
         self.stats["current_texture_stage"] = "Saving enhanced texture"
-        out_path.write_bytes(temp_png.read_bytes())
+        texture_core.restore_alpha(path, temp_png)
+        texture_core.validate_alpha(path, temp_png)
+        atomic_save_processed_image(temp_png, out_path)
         self.stats["current_output_path"] = str(out_path)
         self.stats["current_texture_stage"] = "Done"
-        self.log(f"Saved output: {out_path.name}")
+        self.log(f"Saved output: {out_path} (style={detail_style}, material={material_type})")
+        if self.cfg.get("auto_delete_comfy_outputs_after_save", True):
+            try:
+                removed = _delete_recorded_comfy_output(str(self.cfg.get("comfy_start_file", "") or ""), img_info)
+                if removed:
+                    self.log("Removed Faithful Remaster temporary ComfyUI RGB output after successful save.")
+            except Exception as exc:
+                self.log(f"Could not remove temporary ComfyUI RGB output: {exc}")
         if alpha_temp_png:
-            alpha_temp_png.unlink(missing_ok=True)
+            try:
+                finalize_comfy_temp_output(alpha_temp_png, delete=bool(self.cfg.get("auto_delete_comfy_outputs_after_save", True)), logger=self.log)
+            finally:
+                alpha_temp_png.unlink(missing_ok=True)
 
         if digest:
             cache_file = self.cache_file_for_hash(digest)
             shutil.copy2(out_path, cache_file)
-            self.cache_index[digest] = {"source_name": path.name, "cached_file": cache_file.name}
-            save_cache_index(self.cache_index)
+            # Cache restore does not need cache_index.json; the digest maps
+            # directly to _hash_cache/<digest>.png.  Keeping a huge JSON index in
+            # memory during long watch sessions wastes RAM, so metadata is opt-in.
+            if self.cfg.get("save_cache_index_metadata", False):
+                try:
+                    index = load_cache_index()
+                    index[digest] = {"source_name": path.name, "cached_file": cache_file.name}
+                    save_cache_index(index)
+                except Exception as exc:
+                    self.log(f"Cache metadata index update skipped: {exc}")
 
         temp_png.unlink(missing_ok=True)
         self.stats["processed"] += 1
+        try:
+            gc_every = max(0, int(self.cfg.get("gc_after_processed_count", 8) or 0))
+            if gc_every and self.stats["processed"] % gc_every == 0:
+                gc.collect()
+        except Exception:
+            pass
         return "done_cached" if digest else "done"
+
+    def run_selected_only(self, paths):
+        """Recreate ONLY the explicitly selected Texture Manager inputs.
+
+        This is an on-demand job, NOT a watch session.  It must not run startup
+        quarantine scans, index the Dump tree, check missing outputs, or fill
+        HIGH/LOW queues. Existing ComfyUI workflow, alpha and material handling
+        stays on the same process_one() path as regular watching.
+        """
+        requested = list(dict.fromkeys(Path(path) for path in paths))
+        self.stats.update({
+            "status": "SELECTED ONLY", "current_priority_lane": "MANAGER",
+            "manager_queue_len": len(requested), "high_queue_len": 0,
+            "low_queue_len": 0, "queue_len": len(requested),
+            "current_texture_stage": "Recreating selected textures",
+        })
+        completed = failed = skipped = 0
+        self.log(f"Selected-only recreation: {len(requested)} texture(s); watching and full-folder scans disabled.")
+        try:
+            for index, path in enumerate(requested):
+                if self.stop_event.is_set():
+                    self.log("Selected-only recreation cancelled by Stop.")
+                    break
+                self.stats["manager_queue_len"] = len(requested) - index
+                self.stats["queue_len"] = len(requested) - index
+                if not path.is_file():
+                    failed += 1
+                    self.log(f"Selected-only ERROR: input missing: {path}")
+                    continue
+                try:
+                    if not stable_file(path, checks=2, delay=0.15):
+                        raise RuntimeError("Source image is still being written or is empty")
+                    self.stats["current_priority_lane"] = "MANAGER"
+                    self.log(f"Selected-only {index + 1}/{len(requested)}: {path.name}")
+                    status = self.process_one(path)
+                    if status == "stopped":
+                        break
+                    if status in TERMINAL_STATES:
+                        self.mark_processed(path)
+                    if status in {"done", "done_cached", "cache_hit_restored", "skip_exists"}:
+                        completed += 1
+                    else:
+                        skipped += 1
+                    self.log(f"Selected-only {status}: {path.name}")
+                except Exception as exc:
+                    failed += 1
+                    self.failed_this_session.add(str(path))
+                    self.log(f"Selected-only ERROR: {path.name} => {exc}")
+                self.stats["manager_queue_len"] = len(requested) - index - 1
+                self.stats["queue_len"] = len(requested) - index - 1
+            self.stats["failed"] = self.stats.get("failed", 0) + failed
+            if self.stop_event.is_set():
+                result = "stopped by user"
+            else:
+                result = "complete"
+            self.log(
+                f"Selected-only recreation {result}: {completed} finished, "
+                f"{skipped} skipped, {failed} failed. No other game textures queued."
+            )
+        finally:
+            self.stats.update({
+                "status": "STOPPED", "current_priority_lane": "IDLE",
+                "manager_queue_len": 0, "high_queue_len": 0,
+                "low_queue_len": 0, "queue_len": 0,
+                "current_texture_stage": "Selected-only finished",
+            })
 
     def enqueue_manager_tasks(self, paths):
         """Queue Texture Manager recreation requests above every automatic lane.
@@ -3352,8 +5126,8 @@ class Worker:
             # texture failed earlier in the same watch/batch session.
             self.failed_this_session.difference_update(requested)
             # Move requested textures out of lower lanes so each file exists in one lane.
-            self.high_q = [p for p in self.high_q if str(p) not in requested]
-            self.low_q = [p for p in self.low_q if str(p) not in requested]
+            self.high_q = deque(p for p in self.high_q if str(p) not in requested)
+            self.low_q = deque(p for p in self.low_q if str(p) not in requested)
             existing = {str(p) for p in self.manager_q}
             for p in normalized:
                 key = str(p)
@@ -3367,7 +5141,7 @@ class Worker:
             self.log(f"Texture Manager: {added} request(s) queued at MANAGER priority")
         return added
 
-    def check_missing_loads(self):
+    def check_missing_loads(self, incremental=False, log_empty=True):
         """
         Compare Dump folder against Load folder.
         Missing outputs use HIGH priority when 'Prioritize new dumps' is enabled;
@@ -3376,11 +5150,21 @@ class Worker:
         dump_folder = Path(self.cfg["dump_folder"])
         load_folder = Path(self.cfg["load_folder"])
         missing = []
-        files = sorted([
-            p for p in dump_folder.rglob("*")
-            if p.is_file() and not is_inside_alpha_output_folder(p, dump_folder) and is_image_like(p, self.cfg.get("process_tmp_image_files", True))
-        ], key=lambda p: p.stat().st_mtime, reverse=True)
-        files = self._filter_and_stage_live_buffer_candidates(files)
+        if incremental:
+            batch_size = max(32, int(self.cfg.get("missing_check_batch_size", 256) or 256))
+            if self._missing_check_cursor >= len(self._missing_check_paths):
+                self._missing_check_paths = list(self.known_files)
+                self._missing_check_cursor = 0
+            start = self._missing_check_cursor
+            end = min(len(self._missing_check_paths), start + batch_size)
+            files = [Path(value) for value in self._missing_check_paths[start:end]]
+            self._missing_check_cursor = end
+        else:
+            # scan_folder already owns the recursive filesystem index. Reuse it
+            # instead of doing another rglob/stat/sort pass for missing outputs.
+            files = [Path(value) for value in self.known_files]
+            self._missing_check_paths = list(self.known_files)
+            self._missing_check_cursor = len(self._missing_check_paths)
 
         with self.queue_lock:
             queued = ({str(p) for p in self.manager_q} |
@@ -3388,8 +5172,12 @@ class Worker:
                       {str(p) for p in self.low_q})
             failed = set(self.failed_this_session)
 
+        unmark = []
         for p in files:
-            if str(p) in failed:
+            if not p.is_file():
+                self.known_files.discard(str(p))
+                continue
+            if str(p) in failed or str(p) in getattr(self, "no_output_terminal_this_session", set()):
                 continue
             # Terminally handled files that intentionally have no Load output must
             # not be requeued forever. Re-check only processed/no-output files so
@@ -3400,24 +5188,48 @@ class Worker:
                 dynamic, _ = detect_dynamic_efb_postprocess_dump(p, self.cfg)
                 static_buffer, _ = detect_cutscene_buffer(p, self.cfg, include_dynamic=False)
                 sparse_mask, _ = detect_sparse_alpha_mask_dump(p, self.cfg)
-                if dynamic or static_buffer or sparse_mask or is_exception_texture(p):
+                create_rule_match = False
+                try:
+                    rules, safe = self._approved_create_rule_context()
+                    if rules:
+                        cr = find_unnecessary_rule_matches_for_paths(
+                            [p], self.profile_dir, process_tmp=bool(self.cfg.get("process_tmp_image_files", True)),
+                            stop_event=self.stop_event, safe_set=safe, compiled_rules=rules
+                        )
+                        create_rule_match = bool(cr.get("matches"))
+                except Exception:
+                    create_rule_match = False
+                if dynamic or static_buffer or sparse_mask or is_exception_texture(p) or create_rule_match:
                     continue
             out_path = routed_output_path_for_input(p, dump_folder, load_folder, self.cfg)
             if not out_path.exists():
-                self.unmark_processed(p)
+                if str(p) in self.processed:
+                    self.processed.remove(str(p))
+                    unmark.append(str(p))
                 if str(p) not in queued:
                     missing.append(p)
+
+        # Persist processed-log removals once per batch. The old per-file rewrite
+        # became quadratic when hundreds or thousands of outputs were missing.
+        if unmark:
+            try:
+                self.processed_log.write_text(
+                    "\n".join(sorted(self.processed)) + ("\n" if self.processed else ""),
+                    encoding="utf-8",
+                )
+            except Exception:
+                pass
 
         if missing:
             with self.queue_lock:
                 if self.cfg.get("prioritize_new_dumps", True):
-                    self.high_q = missing + self.high_q
+                    self.high_q.extendleft(reversed(missing))
                     lane = "HIGH priority"
                 else:
                     self.low_q.extend(missing)
                     lane = "the normal queue"
             self.log(f"Missing Load Check: {len(missing)} missing file(s) added to {lane}")
-        else:
+        elif log_empty:
             self.log("Missing Load Check: no missing files")
 
         self.update_queue_stats()
@@ -3427,9 +5239,9 @@ class Worker:
         if not keys:
             return
         with self.queue_lock:
-            self.manager_q = [p for p in self.manager_q if str(p) not in keys]
-            self.high_q = [p for p in self.high_q if str(p) not in keys]
-            self.low_q = [p for p in self.low_q if str(p) not in keys]
+            self.manager_q = deque(p for p in self.manager_q if str(p) not in keys)
+            self.high_q = deque(p for p in self.high_q if str(p) not in keys)
+            self.low_q = deque(p for p in self.low_q if str(p) not in keys)
         self.update_queue_stats()
 
     def _bulk_quarantine_buffer_candidates(self, candidates, session_prefix="auto"):
@@ -3621,7 +5433,7 @@ class Worker:
         """Preflight exact duplicate cleanup for DuckStation before the Comfy queue is built."""
         if not is_duckstation_profile(self.cfg):
             return
-        if not self.cfg.get("duckstation_duplicate_cleanup_on_start", True):
+        if not self.cfg.get("duckstation_duplicate_cleanup_on_start", False):
             return
         if not PIL_AVAILABLE:
             self.log("DuckStation duplicate preflight skipped: Pillow is unavailable.")
@@ -3655,7 +5467,7 @@ class Worker:
         """Live per-file duplicate guard before a DuckStation texture reaches ComfyUI."""
         if not is_duckstation_profile(self.cfg):
             return None
-        if not self.cfg.get("duckstation_live_duplicate_guard", True):
+        if not self.cfg.get("duckstation_live_duplicate_guard", False):
             return None
         if not PIL_AVAILABLE:
             return None
@@ -3739,9 +5551,9 @@ class Worker:
         """
         if not is_duckstation_profile(self.cfg):
             return None
-        if not self.cfg.get("duckstation_duplicate_cleanup_on_start", True):
+        if not self.cfg.get("duckstation_duplicate_cleanup_on_start", False):
             return None
-        if not self.cfg.get("guard_matching_stp_texpages_before_process", self.cfg.get("auto_quarantine_matching_stp_texpages_on_start", True)):
+        if not self.cfg.get("guard_matching_stp_texpages_before_process", self.cfg.get("auto_quarantine_matching_stp_texpages_on_start", False)):
             return None
         counterpart_name = matching_stp_texpage_counterpart_name(Path(path).name)
         if not counterpart_name:
@@ -3766,9 +5578,9 @@ class Worker:
         """Preflight scan for Soul Reaver-style STP/P texpage alpha duplicates."""
         if not is_duckstation_profile(self.cfg):
             return
-        if not self.cfg.get("duckstation_duplicate_cleanup_on_start", True):
+        if not self.cfg.get("duckstation_duplicate_cleanup_on_start", False):
             return
-        if not self.cfg.get("auto_quarantine_matching_stp_texpages_on_start", True):
+        if not self.cfg.get("auto_quarantine_matching_stp_texpages_on_start", False):
             return
         dump_folder = Path(self.cfg["dump_folder"])
         started = time.time()
@@ -3801,9 +5613,9 @@ class Worker:
         """Scan the whole dump folder before indexing and move sparse alpha/mask dumps out of the active tree."""
         if str(self.cfg.get("emulator") or "").strip() != "Dolphin":
             return
-        if not self.cfg.get("skip_sparse_alpha_masks", True):
+        if not self.cfg.get("skip_sparse_alpha_masks", False):
             return
-        if not self.cfg.get("auto_quarantine_sparse_alpha_masks_on_start", True):
+        if not self.cfg.get("auto_quarantine_sparse_alpha_masks_on_start", False):
             return
         if not PIL_AVAILABLE:
             self.log("Sparse alpha/mask quarantine skipped: Pillow is unavailable.")
@@ -4042,69 +5854,103 @@ class Worker:
 
     def scan_folder(self, initial=False):
         dump_folder = Path(self.cfg["dump_folder"])
-        files = sorted([
-            p for p in dump_folder.rglob("*")
-            if p.is_file()
-            and not is_inside_alpha_output_folder(p, dump_folder)
-            and is_image_like(p, self.cfg.get("process_tmp_image_files", True))
-        ], key=lambda p: p.stat().st_mtime, reverse=True)
+        process_tmp = self.cfg.get("process_tmp_image_files", True)
 
-        # Strict buffer candidates are classified before they can enter any
-        # processing lane. They are held briefly and moved as one bulk session.
-        files = self._filter_and_stage_live_buffer_candidates(files)
+        def iter_active_images():
+            for p in dump_folder.rglob("*"):
+                if not p.is_file():
+                    continue
+                if is_inside_alpha_output_folder(p, dump_folder):
+                    continue
+                if not is_image_like(p, process_tmp):
+                    continue
+                yield p
 
         if initial:
-            self.known_files = {str(p) for p in files}
-            with self.queue_lock:
-                queued = ({str(p) for p in self.manager_q} |
-                          {str(p) for p in self.high_q} |
-                          {str(p) for p in self.low_q})
+            total = added = 0
+            # Low-resource default: stream the initial index instead of holding
+            # every Path object twice and sorting by mtime.  Users can re-enable
+            # the old newest-first startup order with sort_initial_queue_by_mtime.
+            legacy_filter_needed = (
+                str(self.cfg.get("emulator") or "").strip() in AUTO_BUFFER_QUARANTINE_EMULATORS
+                and self.cfg.get("auto_quarantine_efb_cutscenes", False)
+            )
+            if self.cfg.get("sort_initial_queue_by_mtime", False) or legacy_filter_needed:
+                files = list(iter_active_images())
+                if self.cfg.get("sort_initial_queue_by_mtime", False):
+                    files.sort(key=lambda p: p.stat().st_mtime if p.exists() else 0, reverse=True)
+                files = self._filter_and_stage_live_buffer_candidates(files)
+                self.known_files = {str(p) for p in files}
+                with self.queue_lock:
+                    failed = set(self.failed_this_session)
+                    manager_keys = {str(p) for p in self.manager_q}
+                    for p in files:
+                        key = str(p)
+                        if key not in self.processed and key not in manager_keys and key not in failed:
+                            self.low_q.append(p)
+                            added += 1
+                total = len(files)
+            else:
                 failed = set(self.failed_this_session)
-                self.low_q.extend([
-                    p for p in files
-                    if str(p) not in self.processed and str(p) not in queued and str(p) not in failed
-                ])
-                low_count = len(self.low_q)
-            self.log(f"Initial index: {len(files)} active files. Low priority queue: {low_count}")
+                manager_keys = {str(p) for p in self.manager_q}
+                batch_gc_every = 10000
+                with self.queue_lock:
+                    for p in iter_active_images():
+                        total += 1
+                        key = str(p)
+                        self.known_files.add(key)
+                        if key not in self.processed and key not in manager_keys and key not in failed:
+                            self.low_q.append(p)
+                            added += 1
+                        if total % batch_gc_every == 0:
+                            gc.collect()
+            self.log(f"Initial index: {total} active files. Low priority queue: {added}")
         else:
-            new_files = []
-            old_candidates = []
-            for p in files:
-                key = str(p)
-                if key not in self.known_files:
-                    self.known_files.add(key)
-                    if key not in self.processed and key not in self.failed_this_session:
-                        new_files.append(p)
-                elif key not in self.processed and key not in self.failed_this_session:
-                    old_candidates.append(p)
+            # Memory saver: process newly discovered files in small batches so a
+            # game restart that emits tens of thousands of dumps does not build a
+            # huge temporary list before Create Rules can quarantine/exclude them.
+            batch_size = max(64, int(self.cfg.get("live_scan_batch_size", 512) or 512))
+            batch = []
+            added_total = 0
+            lane = "HIGH priority" if self.cfg.get("prioritize_new_dumps", True) else "the normal queue"
 
-            with self.queue_lock:
-                queued = ({str(p) for p in self.manager_q} |
-                          {str(p) for p in self.high_q} |
-                          {str(p) for p in self.low_q})
-                new_files = [p for p in new_files if str(p) not in queued and p.exists()]
-                if new_files:
+            def flush_batch(items):
+                nonlocal added_total
+                if not items:
+                    return
+                survivors = self._apply_live_create_rules_to_files(items, session_prefix="live")
+                if not survivors:
+                    return
+                survivors = [p for p in survivors if p.exists()]
+                if not survivors:
+                    return
+                with self.queue_lock:
                     if self.cfg.get("prioritize_new_dumps", True):
-                        self.high_q.extend(new_files)
-                        lane = "HIGH priority"
+                        self.high_q.extend(survivors)
                     else:
-                        self.low_q.extend(new_files)
-                        lane = "the normal queue"
-                    queued.update(str(p) for p in new_files)
-                else:
-                    lane = ""
-                for p in old_candidates:
-                    if str(p) not in queued and p.exists():
-                        self.low_q.append(p)
-                        queued.add(str(p))
-            if new_files:
-                self.log(f"New active texture detected: {len(new_files)} file(s) added to {lane}")
-        self.update_queue_stats()
+                        self.low_q.extend(survivors)
+                added_total += len(survivors)
+
+            for p in iter_active_images():
+                key = str(p)
+                if key in self.known_files:
+                    continue
+                self.known_files.add(key)
+                if key in self.processed or key in self.failed_this_session:
+                    continue
+                batch.append(p)
+                if len(batch) >= batch_size:
+                    flush_batch(batch)
+                    batch.clear()
+            flush_batch(batch)
+            if added_total:
+                self.log(f"New active texture detected: {added_total} file(s) added to {lane}")
+        self.update_queue_stats(force=True)
 
     def pop_next_task(self):
         def pop_valid(items):
             while items:
-                p = items.pop(0)
+                p = items.popleft()
                 key = str(p)
                 if key not in self.processed and key not in self.failed_this_session and p.exists():
                     return p
@@ -4140,16 +5986,53 @@ class Worker:
         self.update_queue_stats()
         return None, None
 
-    def update_queue_stats(self):
+    def update_queue_stats(self, force=False):
+        # Queue counts are intentionally approximate during heavy watching.
+        # Counting with Path.exists() across 100k+ queued textures on every loop
+        # causes constant disk I/O and RAM churn.  Invalid/processed paths are
+        # purged lazily by pop_next_task().
+        now = time.time()
+        interval = max(0.25, float(self.cfg.get("queue_stats_interval_seconds", 1.0) or 1.0))
+        if not force and now - self._queue_stats_last_update < interval:
+            return
         with self.queue_lock:
-            failed = set(self.failed_this_session)
-            manager_len = len([p for p in self.manager_q if str(p) not in self.processed and str(p) not in failed and p.exists()])
-            high_len = len([p for p in self.high_q if str(p) not in self.processed and str(p) not in failed and p.exists()])
-            low_len = len([p for p in self.low_q if str(p) not in self.processed and str(p) not in failed and p.exists()])
+            manager_len = len(self.manager_q)
+            high_len = len(self.high_q)
+            low_len = len(self.low_q)
+        self._queue_stats_last_update = now
         self.stats["manager_queue_len"] = manager_len
         self.stats["high_queue_len"] = high_len
         self.stats["low_queue_len"] = low_len
         self.stats["queue_len"] = manager_len + high_len + low_len
+
+    def maybe_free_comfy_memory_when_idle(self):
+        if not self.cfg.get("free_comfy_memory_when_idle", True):
+            return
+        if not self.cfg.get("enable_comfy_status", True):
+            return
+        try:
+            if int(self.stats.get("queue_len", 0) or 0) > 0:
+                self._queue_idle_since = None
+                self._comfy_freed_for_current_idle = False
+                return
+        except Exception:
+            return
+        now = time.time()
+        if self._queue_idle_since is None:
+            self._queue_idle_since = now
+            return
+        if self._comfy_freed_for_current_idle:
+            return
+        idle_seconds = max(5.0, float(self.cfg.get("free_comfy_memory_idle_seconds", 20) or 20))
+        if now - self._queue_idle_since < idle_seconds:
+            return
+        status = check_comfy_status(self.cfg.get("comfy_url", "http://127.0.0.1:8188"))
+        if not status.get("online"):
+            return
+        if (status.get("queue_running") or 0) or (status.get("queue_pending") or 0):
+            return
+        if free_comfy_memory(self.cfg.get("comfy_url", "http://127.0.0.1:8188"), logger=self.log):
+            self._comfy_freed_for_current_idle = True
 
 
     def auto_detect_workflow_nodes(self, workflow_key, load_key, save_key, label="workflow"):
@@ -4329,6 +6212,193 @@ class Worker:
             pass
 
 
+
+    def _approved_create_rule_context(self):
+        """Return cached live-action Create Rules plus safe paths.
+
+        Live-action rules are either Exclusion only or Exclusion + quarantine.
+        Warn-only rules remain visible for review but never affect queues.
+        """
+        rules_file = unnecessary_rules_path(self.profile_dir)
+        universal_rules_file = UNIVERSAL_CREATE_RULES_PATH
+        safe_file = unnecessary_safe_path(self.profile_dir)
+        def mtime(path):
+            try:
+                return Path(path).stat().st_mtime
+            except Exception:
+                return 0.0
+        key = (mtime(rules_file), mtime(universal_rules_file), mtime(safe_file))
+        if key != self._create_rules_cache_key:
+            rules = []
+            for r in load_unnecessary_dump_rules(self.profile_dir):
+                action = normalize_create_rule_action(r)
+                if r.get("enabled", True) and action in {CREATE_RULE_ACTION_INCLUDE, CREATE_RULE_ACTION_EXCLUDE, CREATE_RULE_ACTION_QUARANTINE}:
+                    r = normalize_create_rule_record(r)
+                    rules.append((r, _compile_unnecessary_rule(r)))
+            # Protect/include rules must win before exclude/quarantine rules.
+            rules.sort(key=lambda item: 0 if normalize_create_rule_action(item[0]) == CREATE_RULE_ACTION_INCLUDE else 1)
+            self._create_rules_cache = rules
+            self._create_rules_safe_cache = load_unnecessary_safe(self.profile_dir)
+            self._create_rules_cache_key = key
+        return self._create_rules_cache, self._create_rules_safe_cache
+
+    def _exclude_create_rule_matches(self, candidates, session_prefix="live"):
+        """Keep matching dumps in place but exclude them from processing queues."""
+        paths = [Path(item[0]) for item in candidates if Path(item[0]).is_file()]
+        if not paths:
+            return set()
+        self._remove_paths_from_queues(paths)
+        for path in paths:
+            key = str(path)
+            self.known_files.add(key)
+            self.failed_this_session.discard(key)
+            self._auto_quarantine_classified.discard(key)
+            self.mark_processed(path)
+        self.stats["create_rules_excluded"] = self.stats.get("create_rules_excluded", 0) + len(paths)
+        self.log(f"Create Rules {session_prefix} exclusion: excluded={len(paths)} file(s), kept in Dump folder")
+        return {str(p) for p in paths}
+
+    def _bulk_quarantine_create_rule_matches(self, candidates, session_prefix="live"):
+        """Move Create Rule matches and remove them from all active queues/indexes."""
+        candidates = [item for item in candidates if Path(item[0]).is_file()]
+        if not candidates:
+            return [], []
+        dump_folder = Path(self.cfg["dump_folder"])
+        session = create_rules_quarantine_session(self.profile_dir)
+        batch_id = create_rules_batch_id(session_prefix)
+        moved, failures = quarantine_dumps_bulk(
+            candidates, dump_folder, session, manifest_flush_every=500, batch_id=batch_id
+        )
+        moved_sources = [source for source, _destination, _category, _reason in moved]
+        if moved_sources:
+            self._remove_paths_from_queues(moved_sources)
+            for source in moved_sources:
+                key = str(source)
+                self.known_files.discard(key)
+                self.failed_this_session.discard(key)
+                self.processed.discard(key)
+                self._auto_quarantine_classified.discard(key)
+            try:
+                self.processed_log.write_text(
+                    "\n".join(sorted(self.processed)) + ("\n" if self.processed else ""),
+                    encoding="utf-8"
+                )
+            except Exception:
+                pass
+        self.stats["create_rules_quarantined"] = self.stats.get("create_rules_quarantined", 0) + len(moved)
+        self.stats["create_rules_failed"] = self.stats.get("create_rules_failed", 0) + len(failures)
+        if moved or failures:
+            self.log(
+                f"Create Rules {session_prefix} auto-quarantine: moved={len(moved)}, "
+                f"failed={len(failures)}, quarantine={session}, batch={batch_id}"
+            )
+        for path, error in failures[:10]:
+            self.log(f"Create Rules auto-quarantine failed: {Path(path).name}: {error}")
+        return moved, failures
+
+    def _apply_live_create_rules_to_files(self, files, session_prefix="live"):
+        """Apply approved rules only to the supplied files, then return survivors.
+
+        This runs before new dumps are placed in HIGH priority. It never rescans
+        the whole dump tree, so a game restart that emits hundreds of learned
+        cutscene/framebuffer dumps is quarantined in one cheap batch instead of
+        consuming ComfyUI queue time.
+        """
+        if not self.cfg.get("apply_create_rules_on_watch", True):
+            return [Path(p) for p in files if Path(p).is_file()]
+        files = [Path(p) for p in files if Path(p).is_file()]
+        if not files:
+            return []
+        rules, safe = self._approved_create_rule_context()
+        if not rules:
+            return files
+        result = find_unnecessary_rule_matches_for_paths(
+            files, self.profile_dir, process_tmp=bool(self.cfg.get("process_tmp_image_files", True)),
+            stop_event=self.stop_event, safe_set=safe, compiled_rules=rules
+        )
+        matches = result.get("matches", [])
+        if not matches:
+            return files
+        include_matches = [m for m in matches if m[1] == "create_rule_include"]
+        exclude_matches = [m for m in matches if m[1] == "create_rule_exclude"]
+        quarantine_matches = [m for m in matches if m[1] not in {"create_rule_exclude", "create_rule_include"}]
+        excluded_keys = self._exclude_create_rule_matches(exclude_matches, session_prefix=session_prefix) if exclude_matches else set()
+        moved, failures = self._bulk_quarantine_create_rule_matches(quarantine_matches, session_prefix=session_prefix) if quarantine_matches else ([], [])
+        moved_keys = {str(source) for source, _destination, _category, _reason in moved}
+        failure_keys = {str(path) for path, _error in failures}
+        survivors = []
+        for p in files:
+            key = str(p)
+            if key in moved_keys or key in excluded_keys:
+                continue
+            if key in failure_keys and p.is_file():
+                survivors.append(p)
+            elif p.is_file():
+                survivors.append(p)
+        return survivors
+
+    def create_rules_guard_before_process(self, path):
+        """Final safety net so approved rules win over HIGH priority queues."""
+        if not self.cfg.get("apply_create_rules_on_watch", True):
+            return None
+        path = Path(path)
+        if not path.is_file():
+            return None
+        rules, safe = self._approved_create_rule_context()
+        if not rules:
+            return None
+        result = find_unnecessary_rule_matches_for_paths(
+            [path], self.profile_dir, process_tmp=bool(self.cfg.get("process_tmp_image_files", True)),
+            stop_event=self.stop_event, safe_set=safe, compiled_rules=rules
+        )
+        matches = result.get("matches", [])
+        if not matches:
+            return None
+        include_matches = [m for m in matches if m[1] == "create_rule_include"]
+        exclude_matches = [m for m in matches if m[1] == "create_rule_exclude"]
+        quarantine_matches = [m for m in matches if m[1] not in {"create_rule_exclude", "create_rule_include"}]
+        if quarantine_matches:
+            moved, failures = self._bulk_quarantine_create_rule_matches(quarantine_matches, session_prefix="before-process")
+            if moved:
+                return "create_rule_quarantined"
+            if failures:
+                return "create_rule_skipped"
+        if exclude_matches:
+            excluded = self._exclude_create_rule_matches(exclude_matches, session_prefix="before-process")
+            if excluded:
+                return "create_rule_excluded"
+        return None
+
+
+    def auto_quarantine_unnecessary_rules_on_start(self):
+        """Apply approved game-specific Create Rules before queue indexing."""
+        if not self.cfg.get("apply_create_rules_on_watch", True):
+            return
+        try:
+            rules, safe = self._approved_create_rule_context()
+            if not rules:
+                return
+            result = find_unnecessary_rule_matches(
+                Path(self.cfg["dump_folder"]), self.profile_dir, rules=[r for r, _compiled in rules],
+                process_tmp=bool(self.cfg.get("process_tmp_image_files", True)), stop_event=self.stop_event
+            )
+            matches = result.get("matches", [])
+            if not matches:
+                self.log(f"Create Rules: live-action rules scanned {result.get('scanned',0)} files; no matches.")
+                return
+            include_matches = [m for m in matches if m[1] == "create_rule_include"]
+            exclude_matches = [m for m in matches if m[1] == "create_rule_exclude"]
+            quarantine_matches = [m for m in matches if m[1] not in {"create_rule_exclude", "create_rule_include"}]
+            excluded = self._exclude_create_rule_matches(exclude_matches, session_prefix="startup") if exclude_matches else set()
+            session = create_rules_quarantine_session(self.profile_dir)
+            batch_id = create_rules_batch_id("auto")
+            moved, failures = quarantine_dumps_bulk(quarantine_matches, Path(self.cfg["dump_folder"]), session, manifest_flush_every=500, batch_id=batch_id) if quarantine_matches else ([], [])
+            if moved:
+                self._remove_paths_from_queues([source for source, _d, _c, _r in moved])
+            self.log(f"Create Rules startup: excluded={len(excluded)}, quarantined={len(moved)}, failed={len(failures)}, quarantine={session}, batch={batch_id}")
+        except Exception as exc:
+            self.log(f"Create Rules auto-quarantine skipped: {exc}")
+
     def run(self):
         self.log(f"Watching: {Path(self.cfg['dump_folder'])}")
         self.auto_quarantine_duckstation_duplicates_on_start()
@@ -4336,25 +6406,30 @@ class Worker:
         self.auto_quarantine_sparse_alpha_masks_on_start()
         self.auto_quarantine_efb_cutscenes_on_start()
         self.auto_cleanup_cutscene_dumps_on_start()
+        self.auto_quarantine_unnecessary_rules_on_start()
         if self.stop_event.is_set():
             self.stats["status"] = "STOPPED"
             self.log("Stopped before initial index.")
             return
         self.scan_folder(initial=True)
         if self.cfg.get("auto_check_missing_load", True):
-            self.check_missing_loads()
+            self.check_missing_loads(incremental=True, log_empty=False)
         last_scan = 0
         last_missing_check = 0
         while not self.stop_event.is_set():
             now = time.time()
-            if self.force_scan_event.is_set() or now - last_scan >= float(self.cfg.get("scan_interval_seconds", 2)):
+            base_scan_interval = float(self.cfg.get("scan_interval_seconds", 2) or 2)
+            busy_scan_interval = float(self.cfg.get("busy_scan_interval_seconds", 8) or 8)
+            queue_len_now = int(self.stats.get("queue_len", 0) or 0)
+            scan_interval = max(base_scan_interval, busy_scan_interval) if queue_len_now >= 250 else base_scan_interval
+            if self.force_scan_event.is_set() or now - last_scan >= scan_interval:
                 self.force_scan_event.clear()
                 self.scan_folder(initial=False)
                 last_scan = now
 
             if self.force_missing_event.is_set():
                 self.force_missing_event.clear()
-                self.check_missing_loads()
+                self.check_missing_loads(incremental=False, log_empty=True)
                 last_missing_check = now
 
             # Continuous missing-output recovery is useful for normal watching,
@@ -4362,14 +6437,15 @@ class Worker:
             # skipped textures have no Load output.
             if (not self.cfg.get("batch_queue_mode", False) and
                     self.cfg.get("auto_check_missing_load", True) and
-                    now - last_missing_check >= 30):
-                self.check_missing_loads()
+                    now - last_missing_check >= float(self.cfg.get("missing_check_interval_seconds", 15))):
+                self.check_missing_loads(incremental=True, log_empty=False)
                 last_missing_check = now
 
             task, priority = self.pop_next_task()
             if not task:
                 self.stats["current_priority_lane"] = "IDLE"
                 self.stats["status"] = "IDLE"
+                self.maybe_free_comfy_memory_when_idle()
                 if self.cfg.get("batch_queue_mode", False):
                     self.log("Batch profile complete.")
                     break
@@ -4379,16 +6455,18 @@ class Worker:
             if not stable_file(task):
                 with self.queue_lock:
                     if priority == "MANAGER":
-                        self.manager_q.insert(0, task)
+                        self.manager_q.appendleft(task)
                     elif priority == "HIGH":
-                        self.high_q.insert(0, task)
+                        self.high_q.appendleft(task)
                     else:
-                        self.low_q.insert(0, task)
+                        self.low_q.appendleft(task)
                 self.update_queue_stats()
                 time.sleep(0.5)
                 continue
 
             try:
+                self._queue_idle_since = None
+                self._comfy_freed_for_current_idle = False
                 self.stats["current_priority_lane"] = priority or "LOW"
                 if priority == "MANAGER":
                     self.log(f"MANAGER priority: {task.name}")
@@ -4404,6 +6482,9 @@ class Worker:
                     self.processed.discard(str(task))
                     self.known_files.discard(str(task))
                 elif status in TERMINAL_STATES:
+                    if status in {"exception_skipped", "cutscene_buffer_skipped", "dynamic_efb_skipped", "sparse_alpha_mask_skipped", "stp_texpage_duplicate_quarantined", "stp_texpage_duplicate_skipped", "duckstation_duplicate_quarantined", "duckstation_duplicate_skipped",
+    "create_rule_quarantined", "create_rule_excluded", "create_rule_skipped", "tiny_texture_skipped"}:
+                        self.no_output_terminal_this_session.add(str(task))
                     self.mark_processed(task)
                 self.update_queue_stats()
             except Exception as e:
@@ -4432,11 +6513,11 @@ class Worker:
                     self.backend_outage_retries[retry_key] = retries + 1
                     with self.queue_lock:
                         if priority == "MANAGER":
-                            self.manager_q.insert(0, task)
+                            self.manager_q.appendleft(task)
                         elif priority == "HIGH":
-                            self.high_q.insert(0, task)
+                            self.high_q.appendleft(task)
                         else:
-                            self.low_q.insert(0, task)
+                            self.low_q.appendleft(task)
                     self.update_queue_stats()
                     self.log(
                         f"Backend interruption: requeued {task.name} in {priority or 'LOW'} "
@@ -4466,9 +6547,9 @@ class Worker:
 
 
 class TextureComparisonViewer(tk.Toplevel):
-    """Non-destructive Original / Clean Heart / Strong Believer viewer."""
+    """Non-destructive original texture and three bundled modes viewer."""
 
-    IMAGE_NAMES = ("Original", "Clean Heart", "Strong Believer")
+    IMAGE_NAMES = ("Original",) + BUILTIN_WORKFLOW_PROFILE_NAMES
 
     def __init__(self, app, source_path, cfg):
         super().__init__(app)
@@ -4498,7 +6579,7 @@ class TextureComparisonViewer(tk.Toplevel):
         self.split_ratio = 0.5
         self.drag_kind = None
         self.drag_origin = None
-        self.view_var = tk.StringVar(value="Triple")
+        self.view_var = tk.StringVar(value="All modes")
         self.a_var = tk.StringVar(value="Original")
         self.b_var = tk.StringVar(value="Strong Believer")
         self.opacity_var = tk.DoubleVar(value=50.0)
@@ -4531,7 +6612,7 @@ class TextureComparisonViewer(tk.Toplevel):
         tk.Label(top, text="View", bg="#0d151f", fg="#8194a7",
                  font=("Segoe UI", 8, "bold")).pack(side="left", padx=(4, 4))
         view_combo = ttk.Combobox(top, textvariable=self.view_var,
-                                  values=("Triple", "Split A/B", "Overlay A/B"),
+                                  values=("All modes", "Split A/B", "Overlay A/B"),
                                   state="readonly", width=13)
         view_combo.pack(side="left")
         view_combo.bind("<<ComboboxSelected>>", lambda _e: self._switch_view())
@@ -4582,19 +6663,19 @@ class TextureComparisonViewer(tk.Toplevel):
         self.viewer_host.pack(fill="both", expand=True, padx=16, pady=(0, 16))
 
         self.triple_frame = tk.Frame(self.viewer_host, bg="#070b10")
-        for col in range(3):
+        for col in range(len(self.IMAGE_NAMES)):
             self.triple_frame.grid_columnconfigure(col, weight=1, uniform="compare")
         self.triple_frame.grid_rowconfigure(1, weight=1)
         self.triple_canvases = {}
         for col, name in enumerate(self.IMAGE_NAMES):
             tk.Label(self.triple_frame, text=name.upper(), bg="#0d151f", fg="#f0f5f8",
                      font=("Segoe UI", 9, "bold"), pady=6).grid(
-                         row=0, column=col, sticky="ew", padx=(0 if col == 0 else 4, 0 if col == 2 else 4)
+                         row=0, column=col, sticky="ew", padx=(0 if col == 0 else 4, 0 if col == len(self.IMAGE_NAMES)-1 else 4)
                      )
             canvas = tk.Canvas(self.triple_frame, bg="#05080c", highlightthickness=1,
                                highlightbackground="#273747", cursor="fleur")
             canvas.grid(row=1, column=col, sticky="nsew",
-                        padx=(0 if col == 0 else 4, 0 if col == 2 else 4))
+                        padx=(0 if col == 0 else 4, 0 if col == len(self.IMAGE_NAMES)-1 else 4))
             self._bind_canvas(canvas, split=False)
             self.triple_canvases[name] = canvas
 
@@ -4632,7 +6713,7 @@ class TextureComparisonViewer(tk.Toplevel):
     def _switch_view(self):
         self.triple_frame.pack_forget()
         self.single_frame.pack_forget()
-        if self.view_var.get() == "Triple":
+        if self.view_var.get() == "All modes":
             self.triple_frame.pack(fill="both", expand=True)
         else:
             self.single_frame.pack(fill="both", expand=True)
@@ -4775,7 +6856,7 @@ class TextureComparisonViewer(tk.Toplevel):
         if self.closed or not PIL_AVAILABLE:
             return
         try:
-            if self.view_var.get() == "Triple":
+            if self.view_var.get() == "All modes":
                 for name, canvas in self.triple_canvases.items():
                     width, height = max(48, canvas.winfo_width()), max(48, canvas.winfo_height())
                     panel = self._render_panel(self.images.get(name), width, height)
@@ -4829,10 +6910,10 @@ class TextureComparisonViewer(tk.Toplevel):
             return
         self.generation_running = True
         self.status_var.set("Preparing comparison jobs…")
-        self.detail_var.set("Clean Heart and Strong Believer are generated without touching Load outputs.")
+        self.detail_var.set("All three modes are generated without touching Load outputs.")
         if force:
-            self.images.pop("Clean Heart", None)
-            self.images.pop("Strong Believer", None)
+            for name in self.IMAGE_NAMES[1:]:
+                self.images.pop(name, None)
             self.result_meta.clear()
         self._schedule_render()
 
@@ -4846,10 +6927,10 @@ class TextureComparisonViewer(tk.Toplevel):
 
         def worker():
             errors = []
-            for index, preset in enumerate(("Clean Heart", "Strong Believer"), start=1):
+            for index, preset in enumerate(self.IMAGE_NAMES[1:], start=1):
                 if self.closed:
                     break
-                self.result_queue.put(("status", f"Generating {preset} ({index}/2)…"))
+                self.result_queue.put(("status", f"Generating {preset} ({index}/{len(self.IMAGE_NAMES)-1})…"))
                 try:
                     result = generate_mode_comparison_output(
                         self.source_path, self.cfg, preset, force=force,
@@ -4903,7 +6984,7 @@ class TextureComparisonViewer(tk.Toplevel):
                     cached = sum(1 for m in self.result_meta.values() if m.get("cache_hit"))
                     self.status_var.set("Comparison ready")
                     self.detail_var.set(
-                        f"Original + Clean Heart + Strong Believer • {cached}/2 mode previews reused from cache"
+                        f"Original + all three modes • {cached}/{len(self.IMAGE_NAMES)-1} mode previews reused from cache"
                     )
                 self._schedule_render()
         if self.generation_running or not self.result_queue.empty():
@@ -4945,6 +7026,14 @@ class App(tk.Tk):
         self.batch_active = False
         self.batch_current_index = -1
         self.batch_shutdown_requested = False
+        self._manual_stop_requested = False
+        self._comfy_processes = []
+        self._comfy_started_by_fr = False
+        self._closing_app = False
+        self._current_project_shutdown_armed = False
+        self._current_project_shutdown_triggered = False
+        self._current_project_had_work = False
+        self._current_project_idle_since = None
         self.vars = {}
         self.stats = {
             "processed":0, "cache_hits":0, "comfy_jobs":0, "queue_len":0,
@@ -5010,6 +7099,8 @@ class App(tk.Tk):
             )
             style.configure("TCombobox", fieldbackground="#0f1722", background="#182331", foreground="#e6edf3", arrowcolor="#8adbd1")
             style.map("TCombobox", fieldbackground=[("readonly", "#0f1722")], foreground=[("readonly", "#e6edf3")])
+            style.configure("TEntry", fieldbackground="#0f1722", background="#0f1722", foreground="#e6edf3", insertcolor="#7ff0df")
+            style.map("TEntry", fieldbackground=[("!disabled", "#0f1722")], foreground=[("!disabled", "#e6edf3")])
             style.configure("Horizontal.TProgressbar", troughcolor="#111a25", background="#20b8aa", bordercolor="#111a25", lightcolor="#20b8aa", darkcolor="#20b8aa", thickness=16)
             style.configure("Accent.TButton", background="#087f77", foreground="#ffffff", padding=(14, 8), font=("Segoe UI", 9, "bold"), borderwidth=0)
             style.map("Accent.TButton", background=[("active", "#0a9b90"), ("disabled", "#24443f")])
@@ -5074,12 +7165,12 @@ class App(tk.Tk):
         tk.Checkbutton(opts, text="New dumps first", variable=self.priority_var).pack(side="left", padx=(8,0))
 
         filter_opts = tk.Frame(top); filter_opts.pack(fill="x", padx=10, pady=5)
-        self.cutscene_filter_var = tk.BooleanVar(value=bool(self.cfg.get("skip_cutscene_buffers", True)))
-        self.dynamic_efb_filter_var = tk.BooleanVar(value=bool(self.cfg.get("skip_dynamic_efb_postprocess", True)))
+        self.cutscene_filter_var = tk.BooleanVar(value=bool(self.cfg.get("skip_cutscene_buffers", False)))
+        self.dynamic_efb_filter_var = tk.BooleanVar(value=bool(self.cfg.get("skip_dynamic_efb_postprocess", False)))
         self.delete_cutscene_var = tk.BooleanVar(value=bool(self.cfg.get("delete_skipped_cutscene_buffers", False)))
         self.auto_cleanup_cutscene_var = tk.BooleanVar(value=bool(self.cfg.get("auto_scan_delete_cutscene_buffers_on_start", False)))
-        self.skip_sparse_alpha_var = tk.BooleanVar(value=bool(self.cfg.get("skip_sparse_alpha_masks", True)))
-        self.auto_quarantine_sparse_alpha_var = tk.BooleanVar(value=bool(self.cfg.get("auto_quarantine_sparse_alpha_masks_on_start", True)))
+        self.skip_sparse_alpha_var = tk.BooleanVar(value=bool(self.cfg.get("skip_sparse_alpha_masks", False)))
+        self.auto_quarantine_sparse_alpha_var = tk.BooleanVar(value=bool(self.cfg.get("auto_quarantine_sparse_alpha_masks_on_start", False)))
         tk.Checkbutton(
             filter_opts,
             text="Skip cutscene buffers and empty/black dumps",
@@ -5110,11 +7201,15 @@ class App(tk.Tk):
         self.comfy_status_var = tk.BooleanVar(value=bool(self.cfg.get("enable_comfy_status", True)))
         self.pause_comfy_var = tk.BooleanVar(value=bool(self.cfg.get("pause_when_comfy_offline", True)))
         self.auto_start_comfy_var = tk.BooleanVar(value=bool(self.cfg.get("auto_start_comfy_when_watching", True)))
+        self.free_comfy_memory_var = tk.BooleanVar(value=bool(self.cfg.get("free_comfy_memory_when_idle", True)))
         tk.Checkbutton(status_opts, text="Monitor Comfy status", variable=self.comfy_status_var).pack(side="left")
         tk.Checkbutton(status_opts, text="Pause when Comfy offline", variable=self.pause_comfy_var).pack(side="left", padx=(20,0))
         tk.Checkbutton(status_opts, text="Auto-start Comfy if offline", variable=self.auto_start_comfy_var).pack(side="left", padx=(20,0))
-        self.auto_missing_var = tk.BooleanVar(value=bool(self.cfg.get("auto_check_missing_load", True)))
+        tk.Checkbutton(status_opts, text="Free Comfy memory when idle", variable=self.free_comfy_memory_var).pack(side="left", padx=(20,0))
+        self.auto_missing_var = tk.BooleanVar(value=bool(self.cfg.get("auto_check_missing_load", False)))
         tk.Checkbutton(status_opts, text="Auto check missing Load", variable=self.auto_missing_var).pack(side="left", padx=(20,0))
+        self.apply_create_rules_var = tk.BooleanVar(value=bool(self.cfg.get("apply_create_rules_on_watch", True)))
+        tk.Checkbutton(status_opts, text="Apply Create Rules on startup/watch", variable=self.apply_create_rules_var).pack(side="left", padx=(20,0))
 
 
         alpha_wf = tk.Frame(top); alpha_wf.pack(fill="x", padx=10, pady=5)
@@ -5157,6 +7252,7 @@ class App(tk.Tk):
         tk.Button(buttons, text="Force Dump Check", command=self.force_dump_check, width=16).pack(side="left", padx=3)
         tk.Button(buttons, text="Check Missing Load", command=self.check_missing_load_now, width=17).pack(side="left", padx=3)
         tk.Button(buttons, text="Start ComfyUI", command=self.start_comfy_ui, width=14).pack(side="left", padx=3)
+        tk.Button(buttons, text="Close ComfyUI", command=self.close_comfy_ui, width=14).pack(side="left", padx=3)
         tk.Button(buttons, text="Check Comfy Now", command=self.check_comfy_now, width=16).pack(side="left", padx=3)
         tk.Button(buttons, text="Stop", command=self.stop, width=9).pack(side="left", padx=3)
         tk.Button(buttons, text="Clear processed", command=self.clear_processed, width=14).pack(side="left", padx=3)
@@ -5578,12 +7674,12 @@ class App(tk.Tk):
         cfg["prioritize_new_dumps"] = bool(self.priority_var.get())
         cfg["skip_cutscene_buffers"] = bool(self.cutscene_filter_var.get())
         cfg["skip_dynamic_efb_postprocess"] = bool(self.dynamic_efb_filter_var.get())
-        cfg["skip_sparse_alpha_masks"] = bool(self.skip_sparse_alpha_var.get() if hasattr(self, "skip_sparse_alpha_var") else True)
-        cfg["auto_quarantine_sparse_alpha_masks_on_start"] = bool(self.auto_quarantine_sparse_alpha_var.get() if hasattr(self, "auto_quarantine_sparse_alpha_var") else True)
-        cfg["duckstation_duplicate_cleanup_on_start"] = bool(self.duckstation_duplicate_cleanup_var.get() if hasattr(self, "duckstation_duplicate_cleanup_var") else True)
-        cfg["duckstation_live_duplicate_guard"] = bool(self.duckstation_live_duplicate_guard_var.get() if hasattr(self, "duckstation_live_duplicate_guard_var") else True)
-        cfg["auto_quarantine_matching_stp_texpages_on_start"] = bool(cfg.get("duckstation_duplicate_cleanup_on_start", True))
-        cfg["guard_matching_stp_texpages_before_process"] = bool(cfg.get("duckstation_duplicate_cleanup_on_start", True))
+        cfg["skip_sparse_alpha_masks"] = bool(self.skip_sparse_alpha_var.get() if hasattr(self, "skip_sparse_alpha_var") else False)
+        cfg["auto_quarantine_sparse_alpha_masks_on_start"] = bool(self.auto_quarantine_sparse_alpha_var.get() if hasattr(self, "auto_quarantine_sparse_alpha_var") else False)
+        cfg["duckstation_duplicate_cleanup_on_start"] = bool(self.duckstation_duplicate_cleanup_var.get() if hasattr(self, "duckstation_duplicate_cleanup_var") else False)
+        cfg["duckstation_live_duplicate_guard"] = bool(self.duckstation_live_duplicate_guard_var.get() if hasattr(self, "duckstation_live_duplicate_guard_var") else False)
+        cfg["auto_quarantine_matching_stp_texpages_on_start"] = bool(cfg.get("duckstation_duplicate_cleanup_on_start", False))
+        cfg["guard_matching_stp_texpages_before_process"] = bool(cfg.get("duckstation_duplicate_cleanup_on_start", False))
         cfg["delete_skipped_cutscene_buffers"] = bool(self.delete_cutscene_var.get())
         cfg["auto_scan_delete_cutscene_buffers_on_start"] = bool(self.auto_cleanup_cutscene_var.get())
         cfg["auto_quarantine_efb_cutscenes"] = bool(
@@ -5594,7 +7690,9 @@ class App(tk.Tk):
         cfg["enable_comfy_status"] = bool(self.comfy_status_var.get())
         cfg["pause_when_comfy_offline"] = bool(self.pause_comfy_var.get())
         cfg["auto_start_comfy_when_watching"] = bool(self.auto_start_comfy_var.get())
+        cfg["close_comfy_on_exit"] = bool(cfg.get("close_comfy_on_exit", True))
         cfg["auto_check_missing_load"] = bool(self.auto_missing_var.get())
+        cfg["apply_create_rules_on_watch"] = bool(self.apply_create_rules_var.get() if hasattr(self, "apply_create_rules_var") else True)
         cfg["fix_alpha_edge_bleed"] = False
         cfg["alpha_bleed_iterations"] = 1
         cfg["alpha_edge_threshold"] = 32
@@ -5726,15 +7824,23 @@ class App(tk.Tk):
             cwd = str(p.parent)
             creationflags = getattr(subprocess, "CREATE_NEW_CONSOLE", 0)
 
+            proc = None
             if suffix in (".bat", ".cmd"):
-                subprocess.Popen(["cmd", "/c", str(p)], cwd=cwd, creationflags=creationflags)
+                proc = subprocess.Popen(["cmd", "/c", str(p)], cwd=cwd, creationflags=creationflags)
             elif suffix == ".py":
-                subprocess.Popen(["python", str(p)], cwd=cwd, creationflags=creationflags)
+                proc = subprocess.Popen(["python", str(p)], cwd=cwd, creationflags=creationflags)
             elif suffix == ".exe":
-                subprocess.Popen([str(p)], cwd=cwd)
+                proc = subprocess.Popen([str(p)], cwd=cwd)
             else:
                 os.startfile(str(p))
 
+            if proc is not None:
+                try:
+                    self._comfy_processes = [x for x in getattr(self, "_comfy_processes", []) if x.poll() is None]
+                    self._comfy_processes.append(proc)
+                    self._comfy_started_by_fr = True
+                except Exception:
+                    pass
             self.log(f"Starting ComfyUI: {p.name}")
             return True
         except Exception as e:
@@ -5746,6 +7852,104 @@ class App(tk.Tk):
 
     def start_comfy_ui(self):
         self._launch_comfy_ui(self.collect(), show_errors=True)
+
+    def close_comfy_ui(self, ask=True, only_tracked=False, reason="manual"):
+        """Close ComfyUI robustly.
+
+        Order:
+        1) tracked process tree started by this Faithful Remaster session;
+        2) configured ComfyUI root/start-file process tree;
+        3) process listening on the configured local ComfyUI port.
+        """
+        cfg_for_close = self.collect() if ask else self.cfg
+        if ask:
+            message = (
+                "Close ComfyUI now?\n\n"
+                "Faithful Remaster will close the tracked ComfyUI process first.\n"
+                "If needed, it will also close the configured local ComfyUI backend by root path or localhost port."
+            )
+            if not messagebox.askyesno("Close ComfyUI", message):
+                return False
+        closed = 0
+        survivors = []
+        for proc in list(getattr(self, "_comfy_processes", []) or []):
+            try:
+                if proc.poll() is None:
+                    if terminate_process_tree(proc.pid, logger=self.log):
+                        closed += 1
+                    else:
+                        survivors.append(proc)
+            except Exception as exc:
+                self.log(f"Could not close tracked ComfyUI process: {exc}")
+        self._comfy_processes = survivors
+        if closed:
+            self.log(f"Closed {closed} tracked ComfyUI process tree(s) started by Faithful Remaster.")
+
+        extra_closed = 0
+        details = []
+        if not only_tracked:
+            count, detail = close_comfyui_from_start_file(
+                cfg_for_close.get("comfy_start_file", ""),
+                logger=self.log,
+            )
+            details.append(detail)
+            extra_closed += int(count or 0)
+            # Always try the port closer too. Some ComfyUI .bat files spawn a
+            # separate python.exe outside the launcher tree; root-based cleanup
+            # can report success while the HTTP backend remains alive.
+            count, detail = close_comfyui_by_local_port(
+                cfg_for_close.get("comfy_url", "http://127.0.0.1:8188"),
+                logger=self.log,
+            )
+            details.append(detail)
+            extra_closed += int(count or 0)
+        elif not closed:
+            details.append("No tracked ComfyUI process to close.")
+
+        total = closed + extra_closed
+        for detail in details:
+            self.log(detail)
+        if total:
+            self._comfy_started_by_fr = False
+            try:
+                self.after(800, self.check_comfy_now)
+            except Exception:
+                pass
+            return True
+        if ask:
+            messagebox.showinfo("Close ComfyUI", "\n".join(details) or "No ComfyUI process was closed.")
+        return False
+
+    def on_close(self):
+        """Close Faithful Remaster and, when appropriate, close ComfyUI too."""
+        if getattr(self, "_closing_app", False):
+            return
+        self._closing_app = True
+        try:
+            # Closing the app is a manual stop, so never trigger the shutdown-PC option.
+            self._manual_stop_requested = True
+            self._current_project_shutdown_armed = False
+            self.stop_event.set()
+        except Exception:
+            pass
+        try:
+            self.save_current_profile(quiet=True)
+        except Exception:
+            pass
+        try:
+            if bool(self.cfg.get("close_comfy_on_exit", True)):
+                # Automatic close is deliberately limited to processes started by
+                # this FR session. Use the Close ComfyUI button for external sessions.
+                self.close_comfy_ui(ask=False, only_tracked=False, reason="app_exit")
+        except Exception as exc:
+            try:
+                self.log(f"Close ComfyUI on exit failed: {exc}")
+            except Exception:
+                pass
+        try:
+            self.destroy()
+        except Exception:
+            pass
 
     def ensure_comfy_started_for_watching(self, cfg):
         if not cfg.get("auto_start_comfy_when_watching", True):
@@ -5838,6 +8042,8 @@ class App(tk.Tk):
         self.after(5000, self.auto_check_comfy)
 
     def stop(self):
+        self._manual_stop_requested = True
+        self._current_project_shutdown_armed = False
         self.stop_event.set()
 
     def clear_processed(self):
@@ -5980,6 +8186,59 @@ class App(tk.Tk):
 
         threading.Thread(target=worker, daemon=True, name="FR-DashboardMetrics").start()
 
+
+    def _trigger_current_project_shutdown_if_ready(self, worker_active, queued, running):
+        """Shutdown Windows after a natural current-profile queue drain.
+
+        The option is deliberately cancelled by Stop Watching. It also waits for
+        a short idle window so a burst of new dumps from an emulator restart does
+        not race against the final scan.
+        """
+        if not bool(getattr(self, "_current_project_shutdown_armed", False)):
+            return
+        if bool(getattr(self, "_manual_stop_requested", False)) or self.stop_event.is_set():
+            self._current_project_shutdown_armed = False
+            return
+        if bool(getattr(self, "batch_active", False)) or bool(self.cfg.get("batch_queue_mode", False)):
+            return
+        try:
+            activity_count = (
+                int(self.stats.get("processed", 0) or 0) +
+                int(self.stats.get("failed", 0) or 0) +
+                int(self.stats.get("cache_hits", 0) or 0) +
+                int(self.stats.get("create_rules_quarantined", 0) or 0) +
+                int(self.stats.get("create_rules_excluded", 0) or 0)
+            )
+        except Exception:
+            activity_count = 0
+        if worker_active and (queued > 0 or running or activity_count > 0):
+            self._current_project_had_work = True
+        if not getattr(self, "_current_project_had_work", False):
+            return
+        status = str(self.stats.get("status", "") or "").upper()
+        lane = str(self.stats.get("current_priority_lane", "") or "").upper()
+        idle = worker_active and queued == 0 and not running and status == "IDLE" and lane == "IDLE"
+        if not idle:
+            self._current_project_idle_since = None
+            return
+        now = time.time()
+        if self._current_project_idle_since is None:
+            self._current_project_idle_since = now
+            self.log("Current project appears complete. Shutdown is armed; waiting 60 seconds for late dumps or manual Stop.")
+            return
+        if now - self._current_project_idle_since < 60:
+            return
+        self._current_project_shutdown_triggered = True
+        self._current_project_shutdown_armed = False
+        self.log("Current project finished naturally. Shutting down Windows in 60 seconds. Run 'shutdown /a' to cancel.")
+        if os.name == "nt":
+            try:
+                subprocess.Popen(["shutdown", "/s", "/t", "60"], **_hidden_subprocess_kwargs())
+            except Exception as exc:
+                self.log(f"Shutdown request failed: {exc}")
+        else:
+            self.log("Shutdown option is only available on Windows.")
+
     def update_dashboard(self):
         used = self._dashboard_metrics_cache.get("vram_used_mb")
         total_vram = self._dashboard_metrics_cache.get("vram_total_mb")
@@ -6042,9 +8301,21 @@ class App(tk.Tk):
             self.dashboard_mode_var.set(preset)
             self.dashboard_mode_footer_var.set(f"Mode: {preset}")
             self.dashboard_cleanup_footer_var.set(
-                "Auto cleanup: Enabled" if self.auto_cleanup_cutscene_var.get() else "Auto cleanup: Off"
+                "Create Rules: On" if self.apply_create_rules_var.get() else "Create Rules: Off"
             )
             self.dashboard_vram_footer_var.set(vram_text)
+            try:
+                warning = getattr(self, "manager_unnecessary_warning", None)
+                if warning and hasattr(self, "dashboard_unnecessary_warning_var"):
+                    self.dashboard_unnecessary_warning_var.set(
+                        "⚠ Highly suspected repeated dump pattern detected. " + str(warning.get("message", "")) +
+                        ". Please review Texture Manager > Create Rules before processing."
+                    )
+                    self.dashboard_unnecessary_warning.pack(fill="x", padx=5, pady=(0, 5))
+                elif hasattr(self, "dashboard_unnecessary_warning"):
+                    self.dashboard_unnecessary_warning.pack_forget()
+            except Exception:
+                pass
             if self.stats.get("comfy_online"):
                 running_jobs = self.stats.get("comfy_running")
                 pending_jobs = self.stats.get("comfy_pending")
@@ -6059,6 +8330,10 @@ class App(tk.Tk):
             self._refresh_mode_cards()
             self._update_dashboard_batch_values()
             self._update_profile_header_card()
+            try:
+                self._trigger_current_project_shutdown_if_ready(worker_active, queued, running)
+            except Exception as exc:
+                self.log(f"Shutdown automation check failed: {exc}")
 
         try:
             if not hasattr(self, "tabs") or self.tabs.select() == str(self.page_dashboard):
@@ -7603,11 +9878,15 @@ def sync_azahar_pack_json(dump_folder, load_folder, logger=None):
 
 PROFILE_SETTING_KEYS = [
     "dump_folder", "load_folder", "workflow_api_json", "alpha_workflow_api_json",
-    "comfy_url", "comfy_start_file", "load_image_node_id", "save_image_node_id",
+    "comfy_url", "comfy_start_file", "close_comfy_on_exit", "load_image_node_id", "save_image_node_id",
     "alpha_load_image_node_id", "alpha_save_image_node_id", "overwrite",
     "preserve_alpha", "process_tmp_image_files", "enable_hash_cache",
     "ignore_existing_silently", "prioritize_new_dumps", "enable_comfy_status",
     "pause_when_comfy_offline", "auto_start_comfy_when_watching", "auto_check_missing_load",
+    "apply_create_rules_on_watch", "shutdown_pc_when_current_project_finishes",
+    "auto_delete_comfy_outputs_after_save",
+    "target_output_resolution", "min_source_size_for_4k", "max_ai_super_resolution_pixels", "tiny_texture_min_side",
+    "detail_recovery_style", "detail_material_type", "small_texture_detail_boost", "preserve_material_structure", "edge_guided_contours",
     "enable_separate_alpha_workflow", "alpha_workflow_invert_output",
     "enable_vram_protection", "max_vram_gb", "vram_resume_margin_gb",
     "skip_cutscene_buffers", "skip_dynamic_efb_postprocess", "skip_sparse_alpha_masks",
@@ -7616,7 +9895,9 @@ PROFILE_SETTING_KEYS = [
     "auto_scan_delete_cutscene_buffers_on_start",
     "auto_quarantine_efb_cutscenes", "auto_quarantine_live_threshold",
     "auto_quarantine_live_idle_seconds",
+    "busy_scan_interval_seconds",
     "auto_sync_azahar_pack_json", "live_texture_preview", "faithfulness_preset",
+    "size_routing_enabled", "size_routing_threshold", "size_routing_fallback",
     "manager_sort_by", "manager_group_by"
 ]
 
@@ -7674,7 +9955,7 @@ def save_batch_queue_state(queue, shutdown_when_finished=False, last_status="idl
     temp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
     temp.replace(BATCH_QUEUE_PATH)
 
-BUILD_DEFAULTS_VERSION = "11.10.31-duckstation-duplicates-emulator-scope-v1"
+BUILD_DEFAULTS_VERSION = "11.10.59-create-rules-workflow-fix-v1"
 
 _MANAGED_RGB_WORKFLOW_FILENAMES = {
     "faithful_rgb_workflow_api.json",
@@ -7722,6 +10003,10 @@ def apply_current_build_defaults(profile_data):
     bundled_rgb = APP_DIR / "workflows" / "Faithful_RGB_Workflow_API_Clean_Heart.json"
     bundled_alpha = APP_DIR / "workflows" / "Faithful_Alpha_Workflow_API.json"
     changed = False
+    # Force broad legacy guards OFF once as a migration/default, but do not keep
+    # resetting them after a user intentionally enables them inside Advanced / Legacy.
+    legacy_defaults_marker = "legacy_guard_defaults_forced_off_v1"
+    force_legacy_defaults_off = profile_data.get(legacy_defaults_marker) is not True
 
     # This refreshes the built-in Clean Heart / Strong Believer definitions to
     # the current APP_DIR before game profile routes are synchronized.
@@ -7796,38 +10081,28 @@ def apply_current_build_defaults(profile_data):
         if settings.get("enable_vram_protection") is not False:
             settings["enable_vram_protection"] = False
             changed = True
-        if settings.get("skip_cutscene_buffers") is not True:
-            settings["skip_cutscene_buffers"] = True
-            changed = True
-        if settings.get("skip_dynamic_efb_postprocess") is not True:
-            settings["skip_dynamic_efb_postprocess"] = True
-            changed = True
-        if settings.get("skip_sparse_alpha_masks") is not True:
-            settings["skip_sparse_alpha_masks"] = True
-            changed = True
-        if settings.get("auto_quarantine_sparse_alpha_masks_on_start") is not True:
-            settings["auto_quarantine_sparse_alpha_masks_on_start"] = True
-            changed = True
-        if settings.get("auto_quarantine_matching_stp_texpages_on_start") is not True:
-            settings["auto_quarantine_matching_stp_texpages_on_start"] = True
-        if settings.get("guard_matching_stp_texpages_before_process") is not True:
-            settings["guard_matching_stp_texpages_before_process"] = True
-            changed = True
-        if "duckstation_duplicate_cleanup_on_start" not in settings:
-            settings["duckstation_duplicate_cleanup_on_start"] = (str(record.get("emulator") or "").strip() == "DuckStation")
-            changed = True
-        if "duckstation_live_duplicate_guard" not in settings:
-            settings["duckstation_live_duplicate_guard"] = (str(record.get("emulator") or "").strip() == "DuckStation")
-            changed = True
-        if settings.get("delete_skipped_cutscene_buffers") is not False:
-            settings["delete_skipped_cutscene_buffers"] = False
-            changed = True
-        if settings.get("auto_scan_delete_cutscene_buffers_on_start") is not False:
-            settings["auto_scan_delete_cutscene_buffers_on_start"] = False
-            changed = True
+        # v11.10.59: legacy/global dump protection is OFF by default for every profile.
+        # This migration runs once, then Advanced / Legacy user choices persist.
+        if force_legacy_defaults_off:
+            for _legacy_key in (
+                "skip_cutscene_buffers", "skip_dynamic_efb_postprocess", "skip_sparse_alpha_masks",
+                "auto_quarantine_efb_cutscenes", "auto_quarantine_sparse_alpha_masks_on_start",
+                "auto_quarantine_matching_stp_texpages_on_start",
+                "guard_matching_stp_texpages_before_process", "duckstation_duplicate_cleanup_on_start",
+                "duckstation_live_duplicate_guard",
+            ):
+                if settings.get(_legacy_key) is not False:
+                    settings[_legacy_key] = False
+                    changed = True
+            if settings.get("delete_skipped_cutscene_buffers") is not False:
+                settings["delete_skipped_cutscene_buffers"] = False
+                changed = True
+            if settings.get("auto_scan_delete_cutscene_buffers_on_start") is not False:
+                settings["auto_scan_delete_cutscene_buffers_on_start"] = False
+                changed = True
         emulator = str(record.get("emulator") or "").strip()
         if "auto_quarantine_efb_cutscenes" not in settings:
-            settings["auto_quarantine_efb_cutscenes"] = emulator in AUTO_BUFFER_QUARANTINE_EMULATORS
+            settings["auto_quarantine_efb_cutscenes"] = False
             changed = True
         if "auto_quarantine_live_threshold" not in settings:
             settings["auto_quarantine_live_threshold"] = 12
@@ -7835,10 +10110,20 @@ def apply_current_build_defaults(profile_data):
         if "auto_quarantine_live_idle_seconds" not in settings:
             settings["auto_quarantine_live_idle_seconds"] = 5.0
             changed = True
+        if "apply_create_rules_on_watch" not in settings:
+            settings["apply_create_rules_on_watch"] = True
+            changed = True
+        if "shutdown_pc_when_current_project_finishes" not in settings:
+            settings["shutdown_pc_when_current_project_finishes"] = False
+            changed = True
         normalized = normalize_faithfulness_preset(settings.get("faithfulness_preset", "Clean Heart"))
         if settings.get("faithfulness_preset") != normalized:
             settings["faithfulness_preset"] = normalized
             changed = True
+
+    if force_legacy_defaults_off:
+        profile_data[legacy_defaults_marker] = True
+        changed = True
 
     if profile_data.get("build_defaults_version") != BUILD_DEFAULTS_VERSION:
         profile_data["build_defaults_version"] = BUILD_DEFAULTS_VERSION
@@ -7853,46 +10138,39 @@ def apply_current_build_defaults(profile_data):
     if cfg.get("enable_vram_protection") is not False:
         cfg["enable_vram_protection"] = False
         cfg_changed = True
-    if cfg.get("skip_cutscene_buffers") is not True:
-        cfg["skip_cutscene_buffers"] = True
-        cfg_changed = True
-    if cfg.get("skip_dynamic_efb_postprocess") is not True:
-        cfg["skip_dynamic_efb_postprocess"] = True
-        cfg_changed = True
-    if cfg.get("skip_sparse_alpha_masks") is not True:
-        cfg["skip_sparse_alpha_masks"] = True
-        cfg_changed = True
-    if cfg.get("auto_quarantine_sparse_alpha_masks_on_start") is not True:
-        cfg["auto_quarantine_sparse_alpha_masks_on_start"] = True
-        cfg_changed = True
-    if cfg.get("auto_quarantine_matching_stp_texpages_on_start") is not True:
-        cfg["auto_quarantine_matching_stp_texpages_on_start"] = True
-    if cfg.get("guard_matching_stp_texpages_before_process") is not True:
-        cfg["guard_matching_stp_texpages_before_process"] = True
-        cfg_changed = True
-    if "duckstation_duplicate_cleanup_on_start" not in cfg:
-        active_emulator = str(active_record.get("emulator") or "").strip() if isinstance(active_record, dict) else ""
-        cfg["duckstation_duplicate_cleanup_on_start"] = active_emulator == "DuckStation"
-        cfg_changed = True
-    if "duckstation_live_duplicate_guard" not in cfg:
-        active_emulator = str(active_record.get("emulator") or "").strip() if isinstance(active_record, dict) else ""
-        cfg["duckstation_live_duplicate_guard"] = active_emulator == "DuckStation"
-        cfg_changed = True
-    if cfg.get("delete_skipped_cutscene_buffers") is not False:
-        cfg["delete_skipped_cutscene_buffers"] = False
-        cfg_changed = True
-    if cfg.get("auto_scan_delete_cutscene_buffers_on_start") is not False:
-        cfg["auto_scan_delete_cutscene_buffers_on_start"] = False
+    # v11.10.59: legacy/global dump protection is OFF by default in shared config too.
+    # Run this migration once; manual Advanced / Legacy toggles should persist.
+    cfg_force_legacy_defaults_off = cfg.get(legacy_defaults_marker) is not True
+    if cfg_force_legacy_defaults_off:
+        for _legacy_key in (
+            "skip_cutscene_buffers", "skip_dynamic_efb_postprocess", "skip_sparse_alpha_masks",
+            "auto_quarantine_efb_cutscenes", "auto_quarantine_sparse_alpha_masks_on_start",
+            "auto_quarantine_matching_stp_texpages_on_start",
+            "guard_matching_stp_texpages_before_process", "duckstation_duplicate_cleanup_on_start",
+            "duckstation_live_duplicate_guard",
+        ):
+            if cfg.get(_legacy_key) is not False:
+                cfg[_legacy_key] = False
+                cfg_changed = True
+        if cfg.get("delete_skipped_cutscene_buffers") is not False:
+            cfg["delete_skipped_cutscene_buffers"] = False
+            cfg_changed = True
+        if cfg.get("auto_scan_delete_cutscene_buffers_on_start") is not False:
+            cfg["auto_scan_delete_cutscene_buffers_on_start"] = False
+            cfg_changed = True
+        cfg[legacy_defaults_marker] = True
         cfg_changed = True
     active_record = profile_data.get("profiles", {}).get(profile_data.get("active_profile", ""), {})
     active_settings = active_record.get("settings", {}) if isinstance(active_record, dict) else {}
     if "auto_quarantine_efb_cutscenes" not in cfg:
         active_emulator = str(active_record.get("emulator") or "").strip() if isinstance(active_record, dict) else ""
-        cfg["auto_quarantine_efb_cutscenes"] = active_emulator in AUTO_BUFFER_QUARANTINE_EMULATORS
+        cfg["auto_quarantine_efb_cutscenes"] = False
         cfg_changed = True
     for key, default_value in (
         ("auto_quarantine_live_threshold", 12),
         ("auto_quarantine_live_idle_seconds", 5.0),
+        ("apply_create_rules_on_watch", True),
+        ("shutdown_pc_when_current_project_finishes", False),
     ):
         if key not in cfg:
             cfg[key] = active_settings.get(key, default_value)
@@ -7980,6 +10258,20 @@ class V11App(App):
         base_cfg["delete_skipped_cutscene_buffers"] = False
 
         self.cfg = base_cfg
+        # The V11 UI uses a separate initializer rather than App.__init__,
+        # so create this Tk variable before build_dashboard_tab() references it.
+        self.free_comfy_memory_var = tk.BooleanVar(
+            value=bool(self.cfg.get("free_comfy_memory_when_idle", True))
+        )
+        self.detail_style_var = tk.StringVar(value=str(self.cfg.get("detail_recovery_style", "Faithful")))
+        self.detail_material_var = tk.StringVar(value=str(self.cfg.get("detail_material_type", "Auto")))
+        self.small_detail_boost_var = tk.BooleanVar(value=bool(self.cfg.get("small_texture_detail_boost", True)))
+        self.material_structure_lock_var = tk.BooleanVar(value=bool(self.cfg.get("preserve_material_structure", False)))
+        self.edge_guided_contours_var = tk.BooleanVar(value=bool(self.cfg.get("edge_guided_contours", False)))
+        self.output_resolution_var = tk.StringVar(value=str(self.cfg.get("target_output_resolution", "Auto")))
+        self.min_4k_source_var = tk.StringVar(value=str(self.cfg.get("min_source_size_for_4k", 128)))
+        self.tiny_min_side_var = tk.StringVar(value=str(self.cfg.get("tiny_texture_min_side", 16)))
+        self.sr_budget_var = tk.StringVar(value="36MP (High detail)" if int(self.cfg.get("max_ai_super_resolution_pixels", 16777216) or 16777216) >= 33554432 else "16MP (Safe)")
         self.log_q = queue.Queue()
         self.stop_event = threading.Event()
         self.force_scan_event = threading.Event()
@@ -8031,6 +10323,10 @@ class V11App(App):
         self.comfy_status_var = tk.StringVar(value="Not checked")
         self.comfy_detail_var = tk.StringVar(value="")
         self._comfy_check_running = False
+        self._comfy_processes = []
+        self._comfy_started_by_fr = False
+        self._closing_app = False
+        self.protocol("WM_DELETE_WINDOW", self.on_close)
         self._loading_profile = False
         LOGS_DIR.mkdir(parents=True, exist_ok=True)
         APP_LOG_PATH.touch(exist_ok=True)
@@ -8086,6 +10382,8 @@ class V11App(App):
             "Move Up": "Moves the selected profile earlier in the batch order.",
             "Move Down": "Moves the selected profile later in the batch order.",
             "Start ComfyUI": "Starts ComfyUI using the configured start file.",
+            "Close ComfyUI": "Closes the ComfyUI backend started by Faithful Remaster; the manual button can also close the configured ComfyUI root.",
+            "Free Comfy memory when queue is idle": "Asks ComfyUI to unload cached models and free RAM/VRAM after the queue has been idle.",
             "Check Comfy Now": "Immediately checks the configured ComfyUI address and queue status.",
             "Auto Detect RGB Nodes": "Finds the LoadImage and SaveImage node IDs in the selected RGB API workflow.",
             "Auto Detect Alpha Nodes": "Finds the LoadImage and SaveImage node IDs in the selected Alpha API workflow.",
@@ -8386,9 +10684,11 @@ class V11App(App):
         self.settings_tabs.pack(fill="both", expand=True, padx=6, pady=6)
         self.page_workflows, self.tab_workflows = self.create_scrollable_tab(self.settings_tabs)
         self.page_processing, self.tab_processing = self.create_scrollable_tab(self.settings_tabs)
+        self.page_legacy, self.tab_legacy = self.create_scrollable_tab(self.settings_tabs)
         self.page_logs, self.tab_logs = self.create_scrollable_tab(self.settings_tabs)
         self.settings_tabs.add(self.page_workflows, text="Workflows & Backends")
         self.settings_tabs.add(self.page_processing, text="Processing")
+        self.settings_tabs.add(self.page_legacy, text="Advanced / Legacy")
         self.settings_tabs.add(self.page_logs, text="Maintenance & Data")
         self.settings_tabs.bind("<<NotebookTabChanged>>", self._on_settings_tab_changed, add="+")
 
@@ -8591,6 +10891,11 @@ class V11App(App):
         selected = normalize_faithfulness_preset(
             self.faithfulness_preset_var.get() if hasattr(self, "faithfulness_preset_var") else "Clean Heart"
         )
+        if hasattr(self, "dashboard_resolution_combo"):
+            choices = OUTPUT_RESOLUTION_OPTIONS
+            if self.output_resolution_var.get() not in choices:
+                self.output_resolution_var.set("Workflow native (4x)")
+            self.dashboard_resolution_combo.configure(values=choices,state="readonly")
         if getattr(self, "_last_mode_cards_selected", None) == selected:
             return
         self._last_mode_cards_selected = selected
@@ -8767,9 +11072,49 @@ class V11App(App):
         )
         self._build_mode_card(
             mode_inner, "Strong Believer", "STRONGER DETAIL PASS",
-            "Preserves micro-detail for rough skin, ornaments and dense materials.", "✦"
+            "Keeps native detail clear, with safe recovery for tiny textures and UI.", "✦"
+        )
+        self._build_mode_card(
+            mode_inner, "Fruitful Seed", "SEEDVR2 ZERO NOISE + SEPARATE ALPHA",
+            "Native 4x RGB recovery; original texture opacity is preserved.", "✦"
         )
         self._refresh_mode_cards()
+        detail_outer, detail_inner = self._dashboard_panel(left, "Material / Realistic pathway")
+        detail_outer.pack(fill="x", padx=7, pady=4)
+        tk.Label(detail_inner, text="Live: faithful upscale + recovery. Material changes use a separate preview workflow and mandatory Quality Gate.",
+                 bg="#0d151f", fg="#9db4c7", wraplength=235, justify="left").pack(fill="x", padx=10, pady=5)
+        ttk.Button(detail_inner, text="Review selected texture in Material Lab",
+                   command=self._manager_open_material_synthesis_lab).pack(fill="x", padx=10, pady=(0,8))
+
+        resolution_outer, resolution_inner = self._dashboard_panel(left, "Output resolution")
+        resolution_outer.pack(fill="x", padx=7, pady=4)
+        self.dashboard_resolution_combo = ttk.Combobox(
+            resolution_inner, textvariable=self.output_resolution_var,
+            values=OUTPUT_RESOLUTION_OPTIONS, state="readonly", width=24
+        )
+        self.dashboard_resolution_combo.pack(fill="x", padx=10, pady=(0, 5))
+        self._refresh_mode_cards()
+        tk.Label(resolution_inner, text="Learned 4x SR when needed • preserves aspect / alpha",
+                 bg="#0d151f", fg="#8ea2b3", font=("Segoe UI", 7),
+                 wraplength=235, justify="left").pack(fill="x", padx=10, pady=(0, 5))
+        policy_row = tk.Frame(resolution_inner, bg="#0d151f")
+        policy_row.pack(fill="x", padx=10, pady=(0, 5))
+        tk.Label(policy_row, text="4K min short edge", bg="#0d151f", fg="#aab9c5",
+                 font=("Segoe UI", 8)).pack(side="left")
+        ttk.Combobox(policy_row, textvariable=self.min_4k_source_var,
+                     values=("64", "128", "256", "512"), state="readonly", width=6).pack(side="right")
+        tiny_row = tk.Frame(resolution_inner, bg="#0d151f")
+        tiny_row.pack(fill="x", padx=10, pady=(0, 8))
+        tk.Label(tiny_row, text="Skip AI below", bg="#0d151f", fg="#aab9c5",
+                 font=("Segoe UI", 8)).pack(side="left")
+        ttk.Combobox(tiny_row, textvariable=self.tiny_min_side_var,
+                     values=("16", "32", "64"), state="readonly", width=6).pack(side="right")
+        budget_row = tk.Frame(resolution_inner, bg="#0d151f")
+        budget_row.pack(fill="x", padx=10, pady=(0, 7))
+        tk.Label(budget_row, text="AI SR memory budget", bg="#0d151f", fg="#aab9c5",
+                 font=("Segoe UI", 8)).pack(side="left")
+        ttk.Combobox(budget_row, textvariable=self.sr_budget_var,
+                     values=("16MP (Safe)", "36MP (High detail)"), state="readonly", width=18).pack(side="right")
 
         quick_outer, quick_inner = self._dashboard_panel(left, "Quick settings", pady=7)
         quick_outer.pack(fill="x", padx=7, pady=5)
@@ -8782,68 +11127,39 @@ class V11App(App):
             "Shows the original and remastered texture in the dashboard while processing."
         )
 
-        self._dashboard_setting_heading(quick_inner, "Dump protection")
+        self._dashboard_setting_heading(quick_inner, "Create Rules")
+        self.dashboard_apply_create_rules_row = self._dashboard_setting_row(
+            quick_inner, "Apply on startup + watch", self.apply_create_rules_var,
+            tooltip=(
+                "Applies enabled Create Rules when watching starts, while new dumps arrive, "
+                "and again before ComfyUI processing. Turn this on so trained/custom rules "
+                "catch restart/cutscene dumps before they become HIGH priority work."
+            )
+        )
+
+        self._dashboard_setting_heading(quick_inner, "Automation")
+        self.dashboard_shutdown_current_project_row = self._dashboard_setting_row(
+            quick_inner, "Shutdown PC when current project finishes", self.shutdown_current_project_var,
+            tooltip=(
+                "After Start Watching, shuts down Windows only when the active profile's queue drains naturally. "
+                "It is cancelled if you press Stop Watching manually."
+            )
+        )
+
+        # Legacy dump-protection controls are intentionally hidden from the Dashboard.
+        # They live in Settings > Advanced / Legacy and default OFF for every profile.
         self.dashboard_cinematic_rows = []
         self.dashboard_sparse_alpha_rows = []
         self.dashboard_duckstation_rows = []
-        self.dashboard_auto_efb_row = self._dashboard_setting_row(
-            quick_inner, "Auto-quarantine EFB + cutscenes", self.auto_quarantine_buffers_var,
-            tooltip=(
-                "Dolphin/PPSSPP only. Runs one strict bulk scan before Batch Queue or Start Watching, "
-                "then groups newly detected buffers during live watching instead of moving them one by one."
-            )
-        )
-        self.dashboard_cinematic_rows.append(self.dashboard_auto_efb_row)
-        self.dashboard_sparse_alpha_row = self._dashboard_setting_row(
-            quick_inner, "Quarantine sparse alpha masks", self.auto_quarantine_sparse_alpha_var,
-            tooltip=(
-                "Dolphin only. Scans the full dump folder before Start Watching or each Batch profile and moves tiny sparse alpha/mask dumps into reversible quarantine."
-            )
-        )
-        self.dashboard_sparse_alpha_rows.append(self.dashboard_sparse_alpha_row)
-        self.dashboard_duckstation_duplicate_row = self._dashboard_setting_row(
-            quick_inner, "DuckStation duplicate cleanup", self.duckstation_duplicate_cleanup_var,
-            tooltip=(
-                "DuckStation only. Before remastering, quarantines exact visual duplicate texupload/texpage dumps so repeated FF8-style uploads do not go to ComfyUI."
-            )
-        )
-        self.dashboard_duckstation_rows.append(self.dashboard_duckstation_duplicate_row)
-        self.dashboard_duckstation_live_row = self._dashboard_setting_row(
-            quick_inner, "DuckStation live duplicate guard", self.duckstation_live_duplicate_guard_var,
-            tooltip=(
-                "DuckStation only. While watching, checks new dumps before enqueue/processing and quarantines exact visual duplicates of canonical textures."
-            )
-        )
-        self.dashboard_duckstation_rows.append(self.dashboard_duckstation_live_row)
-        self.dashboard_dynamic_efb_row = self._dashboard_setting_row(
-            quick_inner, "Skip remaining dynamic EFB", self.dynamic_efb_filter_var,
-            tooltip=(
-                "Dolphin/PPSSPP only. Keeps confirmed dynamic EFB and post-processing buffers out of texture processing."
-            )
-        )
-        self.dashboard_cinematic_rows.append(self.dashboard_dynamic_efb_row)
-
-        self.dashboard_advanced_cleanup_button = self._dashboard_settings_menu(
-            quick_inner, "Advanced cleanup",
-            [
-                (
-                    "Live cutscene / blank quarantine",
-                    self.delete_cutscene_var,
-                    "Quarantines skipped cutscene or blank dumps discovered during live watching."
-                ),
-                (
-                    "Blank cleanup at startup",
-                    self.auto_cleanup_cutscene_var,
-                    "Runs the conservative blank-dump quarantine pass when processing starts."
-                ),
-            ]
-        )
-        self.dashboard_cinematic_rows.append(self.dashboard_advanced_cleanup_button)
 
         self._dashboard_setting_heading(quick_inner, "ComfyUI")
         self._dashboard_setting_row(
             quick_inner, "Auto-start when needed", self.auto_start_comfy_var,
             tooltip="Starts the configured ComfyUI launcher automatically when a workflow needs it."
+        )
+        self._dashboard_setting_row(
+            quick_inner, "Free memory when idle", self.free_comfy_memory_var,
+            tooltip="When the queue is empty, asks ComfyUI to unload cached models and release RAM/VRAM before the next dump appears."
         )
 
         summary_outer, summary_inner = self._dashboard_panel(left, "Queue summary")
@@ -8883,8 +11199,18 @@ class V11App(App):
         ttk.Button(actions, text="▶  Start Watching", style="Accent.TButton", command=self.start).pack(side="left")
         ttk.Button(actions, text="Open Batch Queue", style="Secondary.TButton", command=self.open_batch_queue_tab).pack(side="left", padx=6)
         ttk.Button(actions, text="■  Stop", style="Danger.TButton", command=self.stop_all_processing).pack(side="left")
+        ttk.Button(actions, text="Close ComfyUI", style="Secondary.TButton", command=self.close_comfy_ui).pack(side="left", padx=6)
         ttk.Button(actions, text="Force Scan", style="Compact.TButton", command=self.force_dump_check).pack(side="right")
         ttk.Button(actions, text="Save Profile", style="Compact.TButton", command=self.save_current_profile).pack(side="right", padx=6)
+
+        self.dashboard_unnecessary_warning_var = tk.StringVar(value="")
+        self.dashboard_unnecessary_warning = tk.Frame(center, bg="#2a2517", highlightthickness=1, highlightbackground="#6b4f1d")
+        tk.Label(self.dashboard_unnecessary_warning, textvariable=self.dashboard_unnecessary_warning_var,
+                 bg="#2a2517", fg="#ffd580", font=("Segoe UI", 9, "bold"), anchor="w",
+                 justify="left", padx=10, pady=7).pack(side="left", fill="x", expand=True)
+        ttk.Button(self.dashboard_unnecessary_warning, text="Review", style="Compact.TButton",
+                   command=lambda: (self.tabs.select(self.page_manager), self._manager_show_subtab("unnecessary"))).pack(side="right", padx=8, pady=5)
+        self.dashboard_unnecessary_warning.pack_forget()
 
         self._build_priority_lane_strip(center, context="dashboard", padx=5, pady=(5, 4))
 
@@ -9817,9 +12143,9 @@ class V11App(App):
 
         mode_title = tk.Frame(setup, bg="#0d151f")
         mode_title.pack(fill="x", padx=10, pady=(10, 1))
-        tk.Label(mode_title, text="DEFAULT REMASTER MODE", bg="#0d151f", fg="#b8c6d1",
+        tk.Label(mode_title, text="MAIN WORKFLOW", bg="#0d151f", fg="#b8c6d1",
                  font=("Segoe UI", 9, "bold"), anchor="w").pack(side="left")
-        tk.Label(mode_title, text="Applied unless a texture has its own override", bg="#0d151f", fg="#7f92a3",
+        tk.Label(mode_title, text="Main unless custom size routing or a texture override applies", bg="#0d151f", fg="#7f92a3",
                  font=("Segoe UI", 8), anchor="e").pack(side="right")
 
         self.faithfulness_preset_var = tk.StringVar(
@@ -9839,9 +12165,16 @@ class V11App(App):
         )
         self._build_profile_mode_card(
             modes, "Strong Believer", "STRONGER DETAIL PASS",
-            "Use for true micro-detail, rough organic surfaces, faces, ornaments and isolated metal.", "◇"
+            "Preserves native texture detail and recovers small textures without a blurry VAE roundtrip.", "◇"
+        )
+        self._build_profile_mode_card(
+            modes, "Fruitful Seed", "SEEDVR2 ZERO NOISE + SEPARATE ALPHA",
+            "Native 4x RGB recovery; original texture opacity is preserved.", "✦"
         )
         self._refresh_profile_mode_cards()
+
+        import texture_routing
+        texture_routing.build_controls(setup,self,tk,ttk)
 
         primary_actions = tk.Frame(setup, bg="#0d151f")
         primary_actions.pack(fill="x", padx=10, pady=(3, 8))
@@ -10917,6 +13250,31 @@ class V11App(App):
         load_text = load_var.get().strip()
         game_id = game_id_var.get().strip() if game_id_var else ""
 
+        if not only_when_empty:
+            # Pressing Auto-fill is an explicit request to replace both paths.
+            # Infer the ID first when possible, then discard stale locations.
+            if dump_text and not game_id:
+                _old_dump, _old_load, inferred_id = profile_paths_from_dump_selection(emulator, dump_text, "")
+                if inferred_id and game_id_var:
+                    game_id_var.set(inferred_id)
+                    game_id = inferred_id
+            dump_var.set("")
+            load_var.set("")
+            dump_root, _load_root = default_emulator_roots(emulator)
+            if dump_root:
+                dump, load, resolved_id = profile_paths_from_dump_selection(emulator, dump_root, game_id)
+                dump_var.set(str(dump or dump_root))
+                if load:
+                    load_var.set(str(load))
+                if resolved_id and game_id_var and not game_id:
+                    game_id_var.set(resolved_id)
+            self.log("Auto-fill Folders: previous locations replaced from emulator defaults.")
+            self._update_emulator_path_hint()
+            self._refresh_profile_summary()
+            if hasattr(self, "saved_state_var"):
+                self.saved_state_var.set("● Unsaved changes")
+            return
+
         if dump_text:
             detected = detect_emulator_from_dump_path(dump_text, emulator)
             if detected["confidence"] >= 70 and detected["emulator"] != emulator:
@@ -11001,6 +13359,9 @@ class V11App(App):
             "pause_comfy_var": "pause_when_comfy_offline",
             "auto_start_comfy_var": "auto_start_comfy_when_watching",
             "auto_missing_var": "auto_check_missing_load",
+            "apply_create_rules_var": "apply_create_rules_on_watch",
+            "shutdown_current_project_var": "shutdown_pc_when_current_project_finishes",
+            "auto_delete_comfy_var": "auto_delete_comfy_outputs_after_save",
             "alpha_workflow_var": "enable_separate_alpha_workflow",
             "alpha_wf_invert_var": "alpha_workflow_invert_output",
             "vram_var": "enable_vram_protection",
@@ -11010,8 +13371,28 @@ class V11App(App):
         for attr, key in bool_map.items():
             if hasattr(self, attr):
                 getattr(self, attr).set(bool(settings.get(key, DEFAULT_CONFIG.get(key, False))))
+        if hasattr(self, "output_resolution_var"):
+            self.output_resolution_var.set(str(settings.get("target_output_resolution", "Auto")))
+        if hasattr(self, "detail_style_var"):
+            self.detail_style_var.set(str(settings.get("detail_recovery_style", "Faithful")))
+        if hasattr(self, "detail_material_var"):
+            self.detail_material_var.set(str(settings.get("detail_material_type", "Auto")))
+        if hasattr(self, "small_detail_boost_var"):
+            self.small_detail_boost_var.set(bool(settings.get("small_texture_detail_boost", True)))
+        if hasattr(self, "material_structure_lock_var"):
+            self.material_structure_lock_var.set(bool(settings.get("preserve_material_structure", False)))
+        if hasattr(self, "edge_guided_contours_var"):
+            self.edge_guided_contours_var.set(bool(settings.get("edge_guided_contours", False)))
+        if hasattr(self, "min_4k_source_var"):
+            self.min_4k_source_var.set(str(settings.get("min_source_size_for_4k", 128)))
+        if hasattr(self, "tiny_min_side_var"):
+            self.tiny_min_side_var.set(str(settings.get("tiny_texture_min_side", 16)))
+        if hasattr(self, "sr_budget_var"):
+            self.sr_budget_var.set("36MP (High detail)" if int(settings.get("max_ai_super_resolution_pixels", 16777216) or 16777216) >= 33554432 else "16MP (Safe)")
         if hasattr(self, "faithfulness_preset_var"):
             self.faithfulness_preset_var.set(normalize_faithfulness_preset(settings.get("faithfulness_preset", "Clean Heart")))
+        import texture_routing
+        texture_routing.load(self,settings)
         if hasattr(self, "manager_sort_var"):
             self._manager_set_sort_group_vars_from_cfg(settings)
         self._progress_cache = {"at": 0.0, "profile": "", "done": 0, "total": 0}
@@ -11388,7 +13769,7 @@ class V11App(App):
     # ---------- Workflows ----------
     def build_workflows_tab(self):
         manager = self.section(self.tab_workflows, "Workflow Profile Manager")
-        tk.Label(manager, text="Game modes and hidden task routes use external UI/API files. Clean Heart and Strong Believer remain the visible modes; N64 Strip Safe is an automatic hidden route. Every workflow can select its own backend or inherit the active backend.", fg="#9ca3af", anchor="w", justify="left").pack(fill="x", padx=12, pady=(6,4))
+        tk.Label(manager, text="Game modes and hidden task routes use external UI/API files. Clean Heart, Strong Believer and Fruitful Seed are the visible modes; N64 Strip Safe is an automatic hidden route. Every workflow can select its own backend or inherit the active backend.", fg="#9ca3af", anchor="w", justify="left").pack(fill="x", padx=12, pady=(6,4))
         list_frame=tk.Frame(manager); list_frame.pack(fill="both", padx=12, pady=6)
         profile_list=tk.Listbox(list_frame, height=7, exportselection=False)
         profile_list.pack(side="left", fill="both", expand=True)
@@ -11674,38 +14055,18 @@ class V11App(App):
         profile_list.bind("<<ListboxSelect>>", populate_selected_workflow_route, add="+")
         populate_selected_workflow_route()
 
-        alpha = self.section(self.tab_workflows, "Separate alpha workflow")
-        self.alpha_workflow_var = tk.BooleanVar(value=bool(self.cfg.get("enable_separate_alpha_workflow", True)))
-        tk.Checkbutton(alpha, text="Enable separate alpha workflow", variable=self.alpha_workflow_var).pack(anchor="w", padx=12, pady=5)
-        self.labeled_entry(alpha, "Alpha workflow API JSON", "alpha_workflow_api_json", "json")
-        aids = tk.Frame(alpha); aids.pack(fill="x", padx=12, pady=6)
-        tk.Label(aids, text="Alpha Load node ID", width=28, anchor="w").pack(side="left")
-        self.vars["alpha_load_image_node_id"] = tk.StringVar(value=str(self.cfg.get("alpha_load_image_node_id", 1)))
-        tk.Entry(aids, textvariable=self.vars["alpha_load_image_node_id"], width=10).pack(side="left", padx=6)
-        tk.Label(aids, text="Alpha Save node ID").pack(side="left", padx=(25, 5))
-        self.vars["alpha_save_image_node_id"] = tk.StringVar(value=str(self.cfg.get("alpha_save_image_node_id", 5)))
-        tk.Entry(aids, textvariable=self.vars["alpha_save_image_node_id"], width=10).pack(side="left", padx=6)
-        self.alpha_wf_invert_var = tk.BooleanVar(value=bool(self.cfg.get("alpha_workflow_invert_output", False)))
-        tk.Checkbutton(aids, text="Invert output", variable=self.alpha_wf_invert_var).pack(side="left", padx=18)
-        tk.Button(aids, text="Auto Detect Alpha Nodes", command=self.auto_detect_alpha_nodes).pack(side="right")
-
-        alpha_bulk = tk.Frame(alpha); alpha_bulk.pack(fill="x", padx=12, pady=(2, 10))
-        tk.Button(
-            alpha_bulk,
-            text="Apply Alpha API to All Profiles",
-            command=self.apply_alpha_api_to_all_profiles
-        ).pack(side="left")
-        tk.Label(
-            alpha_bulk,
-            text="Copies the selected Alpha API path, node IDs, enable state, and invert setting to every game profile and saves them.",
-            fg="#9ca3af", anchor="w"
-        ).pack(side="left", padx=10, fill="x", expand=True)
+        alpha = self.section(self.tab_workflows, "Transparency preservation")
+        self.alpha_workflow_var = tk.BooleanVar(value=False)
+        self.alpha_wf_invert_var = tk.BooleanVar(value=False)
+        tk.Label(alpha, text="Original game opacity is always preserved. Soft effects bypass diffusion; cutouts use RGB SR only.\nNo AI alpha model, inversion, threshold or edge-bleed tuning is needed.",
+                 justify="left", anchor="w", wraplength=850).pack(fill="x", padx=12, pady=10)
 
         comfy = self.section(self.tab_workflows, "Legacy ComfyUI adapter")
         self.labeled_entry(comfy, "ComfyUI URL", "comfy_url")
         self.labeled_entry(comfy, "ComfyUI start file", "comfy_start_file", "start_file")
         buttons = tk.Frame(comfy); buttons.pack(fill="x", padx=12, pady=8)
         tk.Button(buttons, text="Start Backend", command=self.start_comfy_ui).pack(side="left")
+        tk.Button(buttons, text="Close ComfyUI", command=self.close_comfy_ui).pack(side="left", padx=6)
         tk.Button(buttons, text="Check Backend", command=self.check_comfy_now).pack(side="left", padx=6)
         self.comfy_status_label = tk.Label(
             buttons,
@@ -11891,7 +14252,7 @@ class V11App(App):
 
     def auto_detect_all_nodes(self):
         self.auto_detect_rgb_nodes()
-        if self.vars.get("alpha_workflow_api_json").get().strip():
+        if self.vars.get("alpha_workflow_api_json") is not None and self.vars["alpha_workflow_api_json"].get().strip():
             self.auto_detect_alpha_nodes()
 
     # ---------- Processing ----------
@@ -11905,7 +14266,6 @@ class V11App(App):
         self.priority_var = tk.BooleanVar(value=bool(self.cfg.get("prioritize_new_dumps", True)))
         for text, var in [
             ("Overwrite existing outputs", self.overwrite_var),
-            ("Preserve alpha", self.alpha_var),
             ("Process .TMP image files", self.tmp_var),
             ("Enable hash cache", self.hash_var),
             ("Ignore existing outputs silently", self.ignore_existing_var),
@@ -11913,17 +14273,18 @@ class V11App(App):
         ]:
             tk.Checkbutton(general, text=text, variable=var).pack(anchor="w", padx=12, pady=3)
 
-        cutscene = self.section(self.tab_processing, "Cutscene, EFB and post-processing buffer filters")
-        self.cutscene_filter_var = tk.BooleanVar(value=bool(self.cfg.get("skip_cutscene_buffers", True)))
-        self.dynamic_efb_filter_var = tk.BooleanVar(value=bool(self.cfg.get("skip_dynamic_efb_postprocess", True)))
+        legacy_parent = getattr(self, "tab_legacy", self.tab_processing)
+        cutscene = self.section(legacy_parent, "Legacy dump protection / advanced cleanup")
+        self.cutscene_filter_var = tk.BooleanVar(value=bool(self.cfg.get("skip_cutscene_buffers", False)))
+        self.dynamic_efb_filter_var = tk.BooleanVar(value=bool(self.cfg.get("skip_dynamic_efb_postprocess", False)))
         self.delete_cutscene_var = tk.BooleanVar(value=bool(self.cfg.get("delete_skipped_cutscene_buffers", False)))
         self.auto_cleanup_cutscene_var = tk.BooleanVar(value=bool(self.cfg.get("auto_scan_delete_cutscene_buffers_on_start", False)))
         self.auto_quarantine_buffers_var = tk.BooleanVar(value=bool(self.cfg.get("auto_quarantine_efb_cutscenes", False)))
-        self.skip_sparse_alpha_var = tk.BooleanVar(value=bool(self.cfg.get("skip_sparse_alpha_masks", True)))
-        self.auto_quarantine_sparse_alpha_var = tk.BooleanVar(value=bool(self.cfg.get("auto_quarantine_sparse_alpha_masks_on_start", True)))
-        self.auto_quarantine_stp_texpages_var = tk.BooleanVar(value=bool(self.cfg.get("auto_quarantine_matching_stp_texpages_on_start", True)))
-        self.duckstation_duplicate_cleanup_var = tk.BooleanVar(value=bool(self.cfg.get("duckstation_duplicate_cleanup_on_start", True)))
-        self.duckstation_live_duplicate_guard_var = tk.BooleanVar(value=bool(self.cfg.get("duckstation_live_duplicate_guard", True)))
+        self.skip_sparse_alpha_var = tk.BooleanVar(value=bool(self.cfg.get("skip_sparse_alpha_masks", False)))
+        self.auto_quarantine_sparse_alpha_var = tk.BooleanVar(value=bool(self.cfg.get("auto_quarantine_sparse_alpha_masks_on_start", False)))
+        self.auto_quarantine_stp_texpages_var = tk.BooleanVar(value=bool(self.cfg.get("auto_quarantine_matching_stp_texpages_on_start", False)))
+        self.duckstation_duplicate_cleanup_var = tk.BooleanVar(value=bool(self.cfg.get("duckstation_duplicate_cleanup_on_start", False)))
+        self.duckstation_live_duplicate_guard_var = tk.BooleanVar(value=bool(self.cfg.get("duckstation_live_duplicate_guard", False)))
         self.cinematic_option_widgets = []
         self.sparse_alpha_option_widgets = []
         self.duckstation_option_widgets = []
@@ -11934,7 +14295,7 @@ class V11App(App):
         w.pack(anchor="w", padx=12, pady=4); self.cinematic_option_widgets.append(w)
         w = tk.Checkbutton(
             cutscene,
-            text="Auto-quarantine strict EFB + cutscenes before watching / each Batch profile",
+            text="Legacy auto-quarantine strict EFB + cutscenes before watching / each Batch profile",
             variable=self.auto_quarantine_buffers_var
         )
         w.pack(anchor="w", padx=12, pady=4); self.cinematic_option_widgets.append(w)
@@ -11984,7 +14345,7 @@ class V11App(App):
         w.pack(anchor="w", padx=12, pady=4); self.cinematic_option_widgets.append(w)
         w = tk.Label(
             cutscene,
-            text="Strict auto mode is reversible and uses one startup scan plus batched live moves. It does not use Effects/Masks or Safe Blank Cleanup.",
+            text="Recommended workflow: keep broad legacy auto-quarantine OFF unless you trust it for this game. Use Texture Manager > Create Rules for precise game-specific exclusion/quarantine.",
             fg="#65d8cd"
         )
         w.pack(anchor="w", padx=32, pady=(0, 5)); self.cinematic_option_widgets.append(w)
@@ -11993,13 +14354,19 @@ class V11App(App):
         self.comfy_monitor_var = tk.BooleanVar(value=bool(self.cfg.get("enable_comfy_status", True)))
         self.pause_comfy_var = tk.BooleanVar(value=bool(self.cfg.get("pause_when_comfy_offline", True)))
         self.auto_start_comfy_var = tk.BooleanVar(value=bool(self.cfg.get("auto_start_comfy_when_watching", True)))
-        self.auto_missing_var = tk.BooleanVar(value=bool(self.cfg.get("auto_check_missing_load", True)))
+        self.auto_missing_var = tk.BooleanVar(value=bool(self.cfg.get("auto_check_missing_load", False)))
+        self.apply_create_rules_var = tk.BooleanVar(value=bool(self.cfg.get("apply_create_rules_on_watch", True)))
+        self.shutdown_current_project_var = tk.BooleanVar(value=bool(self.cfg.get("shutdown_pc_when_current_project_finishes", False)))
+        self.auto_delete_comfy_var = tk.BooleanVar(value=bool(self.cfg.get("auto_delete_comfy_outputs_after_save", True)))
         self.vram_var = tk.BooleanVar(value=bool(self.cfg.get("enable_vram_protection", False)))
         for text, var in [
             ("Monitor processing backend status", self.comfy_monitor_var),
             ("Pause while the processing backend is offline", self.pause_comfy_var),
             ("If the processing backend is offline, start it when watching begins", self.auto_start_comfy_var),
             ("Automatically check missing outputs", self.auto_missing_var),
+            ("Apply Create Rules on startup/watch", self.apply_create_rules_var),
+            ("Shutdown PC when current project finishes", self.shutdown_current_project_var),
+            ("Delete Faithful Remaster ComfyUI temp outputs after successful save", self.auto_delete_comfy_var),
             ("Enable VRAM protection", self.vram_var)
         ]:
             tk.Checkbutton(protection, text=text, variable=var).pack(anchor="w", padx=12, pady=3)
@@ -12267,7 +14634,7 @@ class V11App(App):
     def build_manager_tab(self):
         page = self.tab_manager
         page.configure(bg="#0b1119")
-        page.grid_rowconfigure(2, weight=1)
+        page.grid_rowconfigure(3, weight=1)
         page.grid_columnconfigure(0, weight=1)
 
         hero = tk.Frame(page, bg="#0b1119")
@@ -12415,11 +14782,26 @@ class V11App(App):
         ttk.Button(row, text="Open Input", style="Compact.TButton", command=lambda: self.open_cfg_folder("dump_folder")).pack(side="left", padx=3)
         ttk.Button(row, text="Open Output", style="Compact.TButton", command=lambda: self.open_cfg_folder("load_folder")).pack(side="left", padx=3)
 
+        subtab_row = tk.Frame(page, bg="#0b1119")
+        subtab_row.grid(row=2, column=0, sticky="ew", padx=14, pady=(0, 6))
+        self.manager_subtab_var = tk.StringVar(value="textures")
+        self.manager_textures_tab_button = ttk.Button(
+            subtab_row, text="Textures", style="Accent.TButton",
+            command=lambda: self._manager_show_subtab("textures")
+        )
+        self.manager_textures_tab_button.pack(side="left", padx=(0, 6))
+        self.manager_unnecessary_tab_button = ttk.Button(
+            subtab_row, text="Create Rules", style="Secondary.TButton",
+            command=lambda: self._manager_show_subtab("unnecessary")
+        )
+        self.manager_unnecessary_tab_button.pack(side="left")
+
         # Adjustable split: texture names on the left, previews/actions on the right.
         # v11.10.30: host the manager body inside a vertical scroll canvas so
         # compact screens can scroll down to the full Actions panel and STP buttons.
         main_scroll_host = tk.Frame(page, bg="#0b1119")
-        main_scroll_host.grid(row=2, column=0, sticky="nsew", padx=14, pady=(0, 14))
+        main_scroll_host.grid(row=3, column=0, sticky="nsew", padx=14, pady=(0, 14))
+        self.manager_textures_body = main_scroll_host
         main_scroll_host.grid_rowconfigure(0, weight=1)
         main_scroll_host.grid_columnconfigure(0, weight=1)
         self.manager_main_scroll_canvas = tk.Canvas(
@@ -12517,6 +14899,9 @@ class V11App(App):
         list_xscroll.pack(side="bottom", fill="x")
         self.manager_list.pack(side="left", fill="both", expand=True)
         self.manager_list.bind("<<ListboxSelect>>", self._manager_on_select)
+        self.manager_list.bind("<Button-3>", self._manager_show_context_menu)
+        self.manager_list.bind("<Button-2>", self._manager_show_context_menu)
+        self._build_manager_context_menu()
 
         # Adjustable vertical split on the right lets the user give more room to previews or actions.
         right_panes = tk.PanedWindow(
@@ -12604,6 +14989,10 @@ class V11App(App):
             (7, 0, "Clean duplicate STP Outputs", "Secondary.TButton", lambda: self.manager_quarantine_duplicate_stp_replacements(refresh_callback=lambda: self._manager_refresh_async(force=True))),
             (7, 1, "Quarantine all STP Dumps", "Danger.TButton", lambda: self.manager_quarantine_all_stp_dumps(refresh_callback=lambda: self._manager_refresh_async(force=True))),
             (7, 2, "Quarantine all STP Outputs", "Danger.TButton", lambda: self.manager_quarantine_all_stp_replacements(refresh_callback=lambda: self._manager_refresh_async(force=True))),
+            (7, 3, "Create Rule from Selected", "Accent.TButton", self._manager_create_unnecessary_rule_from_selected),
+            (8, 0, "Recreate at 2K", "Secondary.TButton", lambda: self._manager_recreate_at_resolution("2K")),
+            (8, 1, "Recreate at 4K (force)", "Accent.TButton", lambda: self._manager_recreate_at_resolution("4K")),
+            (8, 2, "Use game resolution", "Compact.TButton", lambda: self._manager_recreate_at_resolution(None)),
         ]
         self.manager_duckstation_action_buttons = []
         for r, c, label, style, command in buttons:
@@ -12637,6 +15026,11 @@ class V11App(App):
         self.manager_async_q = queue.Queue()
         self.manager_async_poll_after = None
         self.manager_compare_window = None
+        self.manager_unnecessary_rules = []
+        self.manager_unnecessary_matches = []
+        self.manager_unnecessary_warning = None
+        self._build_manager_unnecessary_panel(page)
+        self._manager_show_subtab("textures")
         # Live Texture Manager refresh state. The manager index is now kept
         # in sync with watcher/batch activity instead of requiring manual
         # Refresh List presses after new dumps, outputs, quarantine moves or
@@ -12651,8 +15045,812 @@ class V11App(App):
         # viewport stable instead of falling back to the first row after each
         # live refresh tick.
         self.manager_last_selection_state = {}
-        self.manager_search_var.trace_add("write", lambda *_: self._manager_apply_filter())
+        self.manager_search_var.trace_add("write", lambda *_: self._manager_schedule_filter())
         self.after(1800, self._manager_auto_refresh_tick)
+
+
+    def _build_manager_unnecessary_panel(self, page):
+        self.manager_unnecessary_body = tk.Frame(page, bg="#0b1119")
+        self.manager_unnecessary_body.grid(row=3, column=0, sticky="nsew", padx=14, pady=(0, 14))
+        self.manager_unnecessary_body.grid_columnconfigure(0, weight=1)
+        self.manager_unnecessary_body.grid_rowconfigure(1, weight=1)
+
+        outer, inner = self._dashboard_panel(
+            self.manager_unnecessary_body,
+            "Create Rules / Pattern Trainer",
+            padx=10,
+            pady=10,
+        )
+        outer.grid(row=0, column=0, sticky="ew")
+        self.manager_unnecessary_warning_var = tk.StringVar(
+            value="No warning yet. Refresh Texture Manager to analyze dump patterns."
+        )
+        tk.Label(
+            inner,
+            textvariable=self.manager_unnecessary_warning_var,
+            bg="#0d151f",
+            fg="#ffd580",
+            font=("Segoe UI", 10, "bold"),
+            anchor="w",
+            justify="left",
+            wraplength=1350,
+        ).pack(fill="x", padx=10, pady=(0, 8))
+        tk.Label(
+            inner,
+            text=(
+                "Rules are game/profile-specific by default. Universal is optional only when selected. "
+                "Use Type for Sparse alpha or Cinematic EFB, and Mode for Exclusion/Include. "
+                "Mark Safe protects important textures. "
+                "Faithful Remaster never permanently deletes these files."
+            ),
+            bg="#0d151f",
+            fg="#91a4b7",
+            font=("Segoe UI", 9),
+            anchor="w",
+            justify="left",
+            wraplength=1350,
+        ).pack(fill="x", padx=10, pady=(0, 8))
+
+        rulebar = tk.Frame(inner, bg="#0d151f")
+        rulebar.pack(fill="x", padx=10, pady=(0, 8))
+        tk.Label(rulebar, text="Active rule", bg="#0d151f", fg="#8ea2b3", font=("Segoe UI", 8, "bold")).pack(side="left", padx=(0, 6))
+        self.manager_unnecessary_rule_var = tk.StringVar(value="")
+        self.manager_unnecessary_rule_combo = ttk.Combobox(rulebar, textvariable=self.manager_unnecessary_rule_var, state="readonly", width=72)
+        self.manager_unnecessary_rule_combo.pack(side="left", fill="x", expand=True, padx=(0, 8))
+        self.manager_unnecessary_rule_combo.bind("<<ComboboxSelected>>", self._manager_on_unnecessary_rule_select)
+        self.manager_unnecessary_rule_enabled_var = tk.BooleanVar(value=True)
+        ttk.Checkbutton(
+            rulebar, text="Rule on", variable=self.manager_unnecessary_rule_enabled_var,
+            command=self._manager_apply_active_rule_switches
+        ).pack(side="left", padx=(0, 8))
+        tk.Label(rulebar, text="Mode", bg="#0d151f", fg="#8ea2b3", font=("Segoe UI", 8, "bold")).pack(side="left", padx=(0, 4))
+        self.manager_unnecessary_rule_action_var = tk.StringVar(value=CREATE_RULE_ACTION_LABELS[CREATE_RULE_ACTION_WARN])
+        self.manager_unnecessary_rule_action_combo = ttk.Combobox(
+            rulebar, textvariable=self.manager_unnecessary_rule_action_var, state="readonly", width=24,
+            values=[CREATE_RULE_ACTION_LABELS[CREATE_RULE_ACTION_WARN], CREATE_RULE_ACTION_LABELS[CREATE_RULE_ACTION_INCLUDE], CREATE_RULE_ACTION_LABELS[CREATE_RULE_ACTION_EXCLUDE], CREATE_RULE_ACTION_LABELS[CREATE_RULE_ACTION_QUARANTINE]]
+        )
+        self.manager_unnecessary_rule_action_combo.pack(side="left")
+        self.manager_unnecessary_rule_action_combo.bind("<<ComboboxSelected>>", self._manager_apply_active_rule_switches)
+
+        controls = tk.Frame(inner, bg="#0d151f")
+        controls.pack(fill="x", padx=10, pady=(0, 8))
+        ttk.Button(
+            controls,
+            text="Create Rule from Selected Textures",
+            style="Accent.TButton",
+            command=self._manager_create_unnecessary_rule_from_selected,
+        ).pack(side="left", padx=(0, 6))
+        ttk.Button(controls, text="Custom Rule", style="Secondary.TButton", command=self._manager_create_custom_rule).pack(side="left", padx=3)
+        ttk.Button(controls, text="Show Matches", style="Secondary.TButton", command=self._manager_show_unnecessary_matches).pack(side="left", padx=3)
+        ttk.Button(controls, text="Quarantine Selected", style="Secondary.TButton", command=self._manager_quarantine_selected_unnecessary_candidates).pack(side="left", padx=3)
+        ttk.Button(controls, text="Quarantine All Matches", style="Secondary.TButton", command=self._manager_quarantine_unnecessary_matches).pack(side="left", padx=3)
+        ttk.Button(controls, text="Set Exclusion + Quarantine", style="Secondary.TButton", command=self._manager_approve_unnecessary_rule).pack(side="left", padx=3)
+        ttk.Button(controls, text="Restore Last Batch", style="Compact.TButton", command=self._manager_restore_last_unnecessary_batch).pack(side="left", padx=3)
+        ttk.Button(controls, text="Mark Selected Safe", style="Compact.TButton", command=self._manager_mark_selected_unnecessary_safe).pack(side="left", padx=3)
+        ttk.Button(controls, text="Disable Rule", style="Compact.TButton", command=self._manager_disable_unnecessary_rule).pack(side="left", padx=3)
+        ttk.Button(controls, text="Delete Rule", style="Danger.TButton", command=self._manager_delete_unnecessary_rule).pack(side="left", padx=3)
+
+        custom = tk.Frame(inner, bg="#101923", highlightthickness=1, highlightbackground="#223141")
+        custom.pack(fill="x", padx=10, pady=(0, 8))
+        tk.Label(custom, text="Custom Rule", bg="#101923", fg="#7ff0df", font=("Segoe UI", 9, "bold")).pack(side="left", padx=(8, 8), pady=7)
+        self.custom_rule_scope_var = tk.StringVar(value=CREATE_RULE_SCOPE_LABELS[CREATE_RULE_SCOPE_GAME])
+        ttk.Combobox(custom, textvariable=self.custom_rule_scope_var, state="readonly", width=14, values=[CREATE_RULE_SCOPE_LABELS[CREATE_RULE_SCOPE_GAME], CREATE_RULE_SCOPE_LABELS[CREATE_RULE_SCOPE_UNIVERSAL]]).pack(side="left", padx=3)
+        self.custom_rule_action_var = tk.StringVar(value=CREATE_RULE_ACTION_LABELS[CREATE_RULE_ACTION_WARN])
+        ttk.Combobox(custom, textvariable=self.custom_rule_action_var, state="readonly", width=22, values=[CREATE_RULE_ACTION_LABELS[CREATE_RULE_ACTION_WARN], CREATE_RULE_ACTION_LABELS[CREATE_RULE_ACTION_INCLUDE], CREATE_RULE_ACTION_LABELS[CREATE_RULE_ACTION_EXCLUDE], CREATE_RULE_ACTION_LABELS[CREATE_RULE_ACTION_QUARANTINE]]).pack(side="left", padx=3)
+        tk.Label(custom, text="Type", bg="#101923", fg="#91a4b7", font=("Segoe UI", 8, "bold")).pack(side="left", padx=(10, 3))
+        self.custom_rule_type_var = tk.StringVar(value=CREATE_RULE_TYPE_LABELS[CREATE_RULE_TYPE_ANY])
+        ttk.Combobox(custom, textvariable=self.custom_rule_type_var, state="readonly", width=15, values=[CREATE_RULE_TYPE_LABELS[CREATE_RULE_TYPE_ANY], CREATE_RULE_TYPE_LABELS[CREATE_RULE_TYPE_SPARSE_ALPHA], CREATE_RULE_TYPE_LABELS[CREATE_RULE_TYPE_CINEMATIC_EFB]]).pack(side="left", padx=3)
+        tk.Label(custom, text="Resolution", bg="#101923", fg="#91a4b7", font=("Segoe UI", 8, "bold")).pack(side="left", padx=(10, 3))
+        self.custom_rule_resolution_mode_var = tk.StringVar(value=CREATE_RULE_RESOLUTION_LABELS[CREATE_RULE_RESOLUTION_ANY])
+        self.custom_rule_resolution_mode_combo = ttk.Combobox(
+            custom, textvariable=self.custom_rule_resolution_mode_var, state="readonly", width=9,
+            values=[CREATE_RULE_RESOLUTION_LABELS[CREATE_RULE_RESOLUTION_ANY], CREATE_RULE_RESOLUTION_LABELS[CREATE_RULE_RESOLUTION_CUSTOM]]
+        )
+        self.custom_rule_resolution_mode_combo.pack(side="left", padx=3)
+        self.custom_rule_resolution_mode_combo.bind("<<ComboboxSelected>>", lambda _e: self._update_custom_rule_resolution_state())
+        self.custom_rule_resolution_var = tk.StringVar(value="")
+        self.custom_rule_resolution_entry = tk.Entry(
+            custom, textvariable=self.custom_rule_resolution_var, width=18,
+            bg="#0b121b", fg="#e6edf3", insertbackground="#7ff0df",
+            disabledbackground="#0b121b", disabledforeground="#5f7284",
+            relief="flat", bd=0, highlightthickness=1,
+            highlightbackground="#2b3a4a", highlightcolor="#20b8aa"
+        )
+        self.custom_rule_resolution_entry.pack(side="left", padx=3, ipady=3)
+        tk.Label(custom, text="Color", bg="#101923", fg="#91a4b7", font=("Segoe UI", 8, "bold")).pack(side="left", padx=(10, 3))
+        self.custom_rule_color_var = tk.StringVar(value=CREATE_RULE_COLOR_LABELS[CREATE_RULE_COLOR_ANY])
+        ttk.Combobox(custom, textvariable=self.custom_rule_color_var, state="readonly", width=19, values=[CREATE_RULE_COLOR_LABELS[CREATE_RULE_COLOR_ANY], CREATE_RULE_COLOR_LABELS[CREATE_RULE_COLOR_EMPTY], CREATE_RULE_COLOR_LABELS[CREATE_RULE_COLOR_BLACK], CREATE_RULE_COLOR_LABELS[CREATE_RULE_COLOR_WHITE]]).pack(side="left", padx=3)
+        ttk.Button(custom, text="Add Custom Rule", style="Accent.TButton", command=self._manager_create_custom_rule).pack(side="left", padx=(10, 8))
+        self._update_custom_rule_resolution_state()
+
+        main = tk.PanedWindow(
+            self.manager_unnecessary_body,
+            orient="horizontal",
+            bg="#0b1119",
+            bd=0,
+            sashwidth=8,
+            sashrelief="flat",
+            opaqueresize=True,
+        )
+        main.grid(row=1, column=0, sticky="nsew", pady=(8, 0))
+
+        list_host = tk.Frame(main, bg="#070c12", highlightthickness=1, highlightbackground="#223141")
+        preview_host = tk.Frame(main, bg="#0b1119")
+        main.add(list_host, minsize=480, width=760)
+        main.add(preview_host, minsize=420, stretch="always")
+        list_host.grid_columnconfigure(0, weight=1)
+        list_host.grid_rowconfigure(0, weight=1)
+
+        self.manager_unnecessary_visible_paths = []
+        self.manager_unnecessary_match_reasons = {}
+        self.manager_unnecessary_preview_pil = None
+        self.manager_unnecessary_preview_photo = None
+        self.manager_unnecessary_preview_after = None
+
+        self.manager_unnecessary_list = tk.Listbox(
+            list_host,
+            selectmode="extended",
+            exportselection=False,
+            bg="#070c12",
+            fg="#d7e0e8",
+            selectbackground="#0f766e",
+            selectforeground="#ffffff",
+            relief="flat",
+            bd=0,
+            activestyle="none",
+            font=("Consolas", 10),
+        )
+        scroll = ttk.Scrollbar(list_host, orient="vertical", command=self.manager_unnecessary_list.yview)
+        self.manager_unnecessary_list.configure(yscrollcommand=scroll.set)
+        self.manager_unnecessary_list.grid(row=0, column=0, sticky="nsew")
+        scroll.grid(row=0, column=1, sticky="ns")
+        self.manager_unnecessary_list.bind("<<ListboxSelect>>", self._manager_on_unnecessary_select)
+        self.manager_unnecessary_list.bind("<Button-3>", self._manager_show_unnecessary_context_menu)
+        self.manager_unnecessary_list.bind("<Button-2>", self._manager_show_unnecessary_context_menu)
+
+        preview_outer, preview = self._dashboard_panel(preview_host, "Candidate preview before quarantine", padx=10, pady=9)
+        preview_outer.pack(fill="both", expand=True)
+        self.manager_unnecessary_preview_info_var = tk.StringVar(
+            value="Select a matched candidate to preview what will be quarantined."
+        )
+        tk.Label(
+            preview,
+            textvariable=self.manager_unnecessary_preview_info_var,
+            bg="#0d151f",
+            fg="#aab9c5",
+            font=("Segoe UI", 9),
+            anchor="w",
+            justify="left",
+            wraplength=650,
+        ).pack(fill="x", padx=10, pady=(0, 8))
+        self.manager_unnecessary_preview_canvas = tk.Canvas(
+            preview,
+            bg="#05080c",
+            highlightthickness=1,
+            highlightbackground="#273747",
+            height=420,
+        )
+        self.manager_unnecessary_preview_canvas.pack(fill="both", expand=True, padx=10, pady=(0, 10))
+        self.manager_unnecessary_preview_canvas.bind("<Configure>", self._manager_schedule_unnecessary_preview_resize)
+        self._manager_draw_canvas(
+            self.manager_unnecessary_preview_canvas,
+            None,
+            "Select a matched dump candidate",
+        )
+
+        preview_actions = tk.Frame(preview, bg="#0d151f")
+        preview_actions.pack(fill="x", padx=10, pady=(0, 8))
+        ttk.Button(preview_actions, text="Open Candidate Folder", style="Compact.TButton", command=self._manager_open_selected_unnecessary_folder).pack(side="left", padx=(0, 6))
+        ttk.Button(preview_actions, text="Quarantine Selected", style="Secondary.TButton", command=self._manager_quarantine_selected_unnecessary_candidates).pack(side="left", padx=3)
+        ttk.Button(preview_actions, text="Mark Selected Safe", style="Compact.TButton", command=self._manager_mark_selected_unnecessary_safe).pack(side="left", padx=3)
+
+    def _manager_show_subtab(self, name):
+        self.manager_subtab_var.set(name)
+        if name == "unnecessary":
+            try: self.manager_textures_body.grid_remove()
+            except Exception: pass
+            try: self.manager_unnecessary_body.grid()
+            except Exception: pass
+            try: self._manager_refresh_unnecessary_panel()
+            except Exception: pass
+        else:
+            try: self.manager_unnecessary_body.grid_remove()
+            except Exception: pass
+            try: self.manager_textures_body.grid()
+            except Exception: pass
+
+    def _manager_unnecessary_selected_paths(self):
+        out = []
+        mapping = getattr(self, "manager_unnecessary_visible_paths", []) or []
+        lb = getattr(self, "manager_unnecessary_list", None)
+        if lb is None:
+            return out
+        try:
+            selected = list(lb.curselection())
+        except Exception:
+            selected = []
+        for idx in selected:
+            try:
+                if 0 <= int(idx) < len(mapping):
+                    value = mapping[int(idx)]
+                    if value:
+                        out.append(Path(value))
+            except Exception:
+                continue
+        return out
+
+    def _manager_on_unnecessary_select(self, _event=None):
+        paths = self._manager_unnecessary_selected_paths()
+        if not paths:
+            self.manager_unnecessary_preview_pil = None
+            if hasattr(self, "manager_unnecessary_preview_info_var"):
+                self.manager_unnecessary_preview_info_var.set("Select a matched candidate to preview what will be quarantined.")
+            self._manager_render_unnecessary_preview()
+            return
+        path = Path(paths[0])
+        reason = (getattr(self, "manager_unnecessary_match_reasons", {}) or {}).get(str(path), "")
+        suffix = f"  •  {len(paths)} selected" if len(paths) > 1 else ""
+        if not path.is_file():
+            self.manager_unnecessary_preview_pil = None
+            self.manager_unnecessary_preview_info_var.set(f"Missing file: {path.name}{suffix}")
+            self._manager_render_unnecessary_preview()
+            return
+        if not PIL_AVAILABLE:
+            self.manager_unnecessary_preview_pil = None
+            self.manager_unnecessary_preview_info_var.set(f"Pillow is required for candidate preview: {path.name}{suffix}")
+            self._manager_render_unnecessary_preview()
+            return
+        try:
+            with Image.open(path) as image:
+                dims = image.size
+                self.manager_unnecessary_preview_pil = image.convert("RGBA").copy()
+            try:
+                size_mb = path.stat().st_size / (1024 * 1024)
+            except Exception:
+                size_mb = 0
+            self.manager_unnecessary_preview_info_var.set(
+                f"Candidate: {path.name}{suffix}  •  {dims[0]}×{dims[1]}  •  {size_mb:.2f} MB"
+                + (f"  •  {reason}" if reason else "")
+            )
+        except Exception as exc:
+            self.manager_unnecessary_preview_pil = None
+            self.manager_unnecessary_preview_info_var.set(f"Could not preview {path.name}: {exc}")
+        self._manager_render_unnecessary_preview()
+
+    def _manager_schedule_unnecessary_preview_resize(self, _event=None):
+        if getattr(self, "manager_unnecessary_preview_after", None) is not None:
+            try:
+                self.after_cancel(self.manager_unnecessary_preview_after)
+            except Exception:
+                pass
+        self.manager_unnecessary_preview_after = self.after(120, self._manager_render_unnecessary_preview)
+
+    def _manager_render_unnecessary_preview(self):
+        self.manager_unnecessary_preview_after = None
+        canvas = getattr(self, "manager_unnecessary_preview_canvas", None)
+        if canvas is None:
+            return
+        try:
+            canvas.delete("all")
+            width = max(120, int(canvas.winfo_width() or 0))
+            height = max(120, int(canvas.winfo_height() or 0))
+            pil_image = getattr(self, "manager_unnecessary_preview_pil", None)
+            if pil_image is None or not PIL_AVAILABLE or ImageTk is None:
+                self.manager_unnecessary_preview_photo = None
+                canvas.create_text(
+                    width // 2, height // 2, text="Select a matched dump candidate",
+                    fill="#6f8293", font=("Segoe UI", 10), width=max(100, width - 30)
+                )
+                return
+
+            image = pil_image.copy()
+            image.thumbnail((max(32, width - 18), max(32, height - 18)), Image.Resampling.LANCZOS)
+            photo = ImageTk.PhotoImage(image)
+            # Keep two references. Some Tk builds can drop the image if only the
+            # return value of a helper function holds it temporarily.
+            self.manager_unnecessary_preview_photo = photo
+            canvas._faithful_unnecessary_preview_photo = photo
+            canvas.create_image(width // 2, height // 2, image=photo, anchor="center")
+            canvas.create_rectangle(
+                max(0, (width - image.width) // 2), max(0, (height - image.height) // 2),
+                min(width - 1, (width + image.width) // 2), min(height - 1, (height + image.height) // 2),
+                outline="#2dd4bf"
+            )
+        except Exception as exc:
+            try:
+                canvas.delete("all")
+                canvas.create_text(
+                    max(60, canvas.winfo_width() // 2), max(60, canvas.winfo_height() // 2),
+                    text=f"Preview error: {exc}", fill="#fca5a5",
+                    font=("Segoe UI", 10), width=max(160, canvas.winfo_width() - 30)
+                )
+            except Exception:
+                pass
+
+    def _manager_open_selected_unnecessary_folder(self):
+        paths = self._manager_unnecessary_selected_paths()
+        if not paths:
+            messagebox.showinfo("Create Rules", "Select a matched candidate first.")
+            return
+        try:
+            open_in_file_manager(Path(paths[0]).parent)
+        except Exception as exc:
+            messagebox.showerror("Open candidate folder", str(exc))
+
+    def _manager_show_unnecessary_context_menu(self, event):
+        lb = getattr(self, "manager_unnecessary_list", None)
+        if lb is None:
+            return "break"
+        try:
+            idx = lb.nearest(event.y)
+            current_selection = set(int(i) for i in lb.curselection())
+            if idx >= 0 and idx < lb.size():
+                if not current_selection:
+                    lb.selection_set(idx)
+                    lb.activate(idx)
+                elif idx not in current_selection and len(current_selection) <= 1:
+                    lb.selection_clear(0, "end")
+                    lb.selection_set(idx)
+                    lb.activate(idx)
+                else:
+                    lb.activate(idx)
+                self._manager_on_unnecessary_select()
+        except Exception:
+            pass
+        menu = tk.Menu(self, tearoff=False, bg="#101a25", fg="#e4edf4", activebackground="#17443f", activeforeground="#ffffff", bd=0)
+        menu.add_command(label="Preview selected", command=self._manager_on_unnecessary_select)
+        menu.add_command(label="Quarantine selected", command=self._manager_quarantine_selected_unnecessary_candidates)
+        menu.add_command(label="Mark selected safe", command=self._manager_mark_selected_unnecessary_safe)
+        menu.add_separator()
+        menu.add_command(label="Open candidate folder", command=self._manager_open_selected_unnecessary_folder)
+        try:
+            menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            try: menu.grab_release()
+            except Exception: pass
+        return "break"
+
+    def _manager_quarantine_selected_unnecessary_candidates(self):
+        ctx = self._manager_context(show_errors=True)
+        if not ctx:
+            return
+        _cfg, dump_folder, _load_folder, profile_dir = ctx
+        paths = [p for p in self._manager_unnecessary_selected_paths() if is_path_within(p, dump_folder)]
+        if not paths:
+            messagebox.showinfo("Create Rules", "Select matched candidates in the Create Rules list first.")
+            return
+        reasons = getattr(self, "manager_unnecessary_match_reasons", {}) or {}
+        match_cats = {str(Path(p)): cat for p, cat, _reason in (getattr(self, "manager_unnecessary_matches", []) or [])}
+        candidates = [(p, "unnecessary_pattern", reasons.get(str(p), "Manual selected rule candidate quarantine")) for p in paths if match_cats.get(str(p)) not in {"create_rule_include", "create_rule_exclude"}]
+        if not candidates:
+            messagebox.showinfo("Create Rules", "Selected rows are Included/protected or Exclusion-only, so they are not moved to quarantine.")
+            return
+        if not messagebox.askyesno(
+            "Quarantine selected candidates",
+            f"Move {len(candidates):,} selected dump candidate(s) to reversible quarantine?\n\nNo files will be permanently deleted.",
+        ):
+            return
+        session = create_rules_quarantine_session(profile_dir)
+        batch_id = create_rules_batch_id("selected")
+        moved, failures = quarantine_dumps_bulk(candidates, dump_folder, session, manifest_flush_every=500, batch_id=batch_id)
+        moved_keys = {str(row[0]) for row in moved}
+        self.manager_unnecessary_matches = [row for row in (getattr(self, "manager_unnecessary_matches", []) or []) if str(row[0]) not in moved_keys]
+        self.log(f"Create Rules: quarantined selected candidates={len(moved)}, failed={len(failures)}. Quarantine: {session}, batch={batch_id}")
+        messagebox.showinfo("Create Rules", f"Quarantined {len(moved):,} selected file(s).\nFailed: {len(failures):,}\n\nGame quarantine:\n{session}\n\nBatch:\n{batch_id}")
+        self._manager_refresh_async(force=True)
+        self._manager_refresh_unnecessary_panel()
+
+    def _manager_update_unnecessary_warning(self):
+        warning = getattr(self, "manager_unnecessary_warning", None)
+        if hasattr(self, "manager_unnecessary_warning_var"):
+            if warning:
+                self.manager_unnecessary_warning_var.set(
+                    "⚠ Highly suspected repeated dump pattern detected. " + str(warning.get("message", "")) +
+                    ". Review candidates before quarantine."
+                )
+            else:
+                self.manager_unnecessary_warning_var.set("No large suspicious dump group detected in the latest scan.")
+
+    def _manager_refresh_unnecessary_panel(self):
+        ctx = self._manager_context(show_errors=True)
+        if not ctx or not hasattr(self, "manager_unnecessary_list"):
+            return
+        cfg, dump_folder, load_folder, profile_dir = ctx
+        self.manager_unnecessary_rules = load_unnecessary_dump_rules(profile_dir)
+        try:
+            labels = []
+            mapping = {}
+            for i, r in enumerate(self.manager_unnecessary_rules):
+                action = normalize_create_rule_action(r)
+                state = CREATE_RULE_ACTION_LABELS.get(action, action)
+                enabled = "ON" if r.get("enabled", True) else "OFF"
+                scope = CREATE_RULE_SCOPE_LABELS.get(str(r.get('scope') or CREATE_RULE_SCOPE_GAME), str(r.get('scope') or CREATE_RULE_SCOPE_GAME))
+                color = CREATE_RULE_COLOR_LABELS.get(str(r.get('color_kind') or CREATE_RULE_COLOR_ANY), str(r.get('color_kind') or CREATE_RULE_COLOR_ANY))
+                typ = CREATE_RULE_TYPE_LABELS.get(normalize_create_rule_type(r.get('type_kind')), normalize_create_rule_type(r.get('type_kind')))
+                label = f"{i + 1}. {r.get('name','Unnamed')} [{scope} | {enabled} | {state} | type={typ} | color={color}]"
+                labels.append(label)
+                mapping[label] = i
+            self.manager_unnecessary_rule_label_to_index = mapping
+            if hasattr(self, "manager_unnecessary_rule_combo"):
+                current = str(self.manager_unnecessary_rule_var.get() or "") if hasattr(self, "manager_unnecessary_rule_var") else ""
+                self.manager_unnecessary_rule_combo.configure(values=labels)
+                if labels and current not in labels:
+                    self.manager_unnecessary_rule_var.set(labels[-1])
+                elif not labels and hasattr(self, "manager_unnecessary_rule_var"):
+                    self.manager_unnecessary_rule_var.set("")
+                active_idx = self._manager_active_unnecessary_rule_index()
+                if active_idx is not None and 0 <= active_idx < len(self.manager_unnecessary_rules):
+                    active_rule = self.manager_unnecessary_rules[active_idx]
+                    if hasattr(self, "manager_unnecessary_rule_enabled_var"):
+                        self.manager_unnecessary_rule_enabled_var.set(bool(active_rule.get("enabled", True)))
+                    if hasattr(self, "manager_unnecessary_rule_action_var"):
+                        self.manager_unnecessary_rule_action_var.set(CREATE_RULE_ACTION_LABELS.get(normalize_create_rule_action(active_rule), CREATE_RULE_ACTION_LABELS[CREATE_RULE_ACTION_WARN]))
+        except Exception:
+            pass
+        lb = self.manager_unnecessary_list
+        lb.delete(0, "end")
+        self.manager_unnecessary_visible_paths = []
+        self.manager_unnecessary_match_reasons = {}
+
+        def add_row(text, path=None, reason=""):
+            lb.insert("end", text)
+            self.manager_unnecessary_visible_paths.append(str(path) if path else None)
+            if path:
+                self.manager_unnecessary_match_reasons[str(Path(path))] = str(reason or "")
+
+        warning = getattr(self, "manager_unnecessary_warning", None)
+        if warning:
+            add_row(f"WARNING: {warning.get('message')}  suffix={warning.get('suffix')}")
+        else:
+            add_row("No dashboard warning from the latest scan.")
+        add_row("")
+        add_row("RULES:")
+        if not self.manager_unnecessary_rules:
+            add_row("  No rules yet. Select example dumps in Textures, then Create Rule from Selected.")
+        for idx, rule in enumerate(self.manager_unnecessary_rules, start=1):
+            action = normalize_create_rule_action(rule)
+            state = CREATE_RULE_ACTION_LABELS.get(action, action)
+            enabled = "ON" if rule.get("enabled", True) else "OFF"
+            suffixes = ",".join(rule.get("filename_suffixes", [])) or "any"
+            scope = CREATE_RULE_SCOPE_LABELS.get(str(rule.get("scope") or CREATE_RULE_SCOPE_GAME), str(rule.get("scope") or CREATE_RULE_SCOPE_GAME))
+            color = CREATE_RULE_COLOR_LABELS.get(str(rule.get("color_kind") or CREATE_RULE_COLOR_ANY), str(rule.get("color_kind") or CREATE_RULE_COLOR_ANY))
+            typ = CREATE_RULE_TYPE_LABELS.get(normalize_create_rule_type(rule.get("type_kind")), normalize_create_rule_type(rule.get("type_kind")))
+            sizes = ','.join(rule.get('dimensions', [])) or 'any'
+            add_row(f"  {idx}. {rule.get('name','Unnamed')}  [{scope} | {enabled} | {state}]  sizes={sizes}  type={typ}  color={color}  suffix={suffixes}")
+        matches = list(getattr(self, "manager_unnecessary_matches", None) or [])
+        first_match_index = None
+        if matches:
+            add_row("")
+            add_row(f"MATCHES: {len(matches):,}  — select rows to preview before quarantine")
+            for p, _cat, reason in matches[:5000]:
+                if first_match_index is None:
+                    first_match_index = lb.size()
+                dim = _image_dimensions_fast(p)
+                dims = f"{dim[0]}x{dim[1]}" if dim else "unknown"
+                tag = "INCLUDED" if _cat == "create_rule_include" else ("EXCLUDED" if _cat == "create_rule_exclude" else "CANDIDATE")
+                add_row(f"  [{tag}] [{dims:<9}]  {Path(p).name} — {reason}", p, reason)
+            if len(matches) > 5000:
+                add_row(f"  … {len(matches)-5000:,} more matches not shown. Narrow the rule or quarantine all matches.")
+        if first_match_index is not None:
+            try:
+                if not lb.curselection():
+                    lb.selection_set(first_match_index)
+                    lb.activate(first_match_index)
+                    lb.see(first_match_index)
+                    self._manager_on_unnecessary_select()
+            except Exception:
+                pass
+        else:
+            self.manager_unnecessary_preview_pil = None
+            if hasattr(self, "manager_unnecessary_preview_info_var"):
+                self.manager_unnecessary_preview_info_var.set("Select a matched candidate to preview what will be quarantined.")
+            self._manager_render_unnecessary_preview()
+        self._manager_update_unnecessary_warning()
+
+    def _manager_on_unnecessary_rule_select(self, _event=None):
+        # Changing rules should not keep stale matches from the previously selected rule.
+        self.manager_unnecessary_matches = []
+        try:
+            rules = list(getattr(self, "manager_unnecessary_rules", []) or [])
+            idx = self._manager_active_unnecessary_rule_index()
+            if idx is not None and 0 <= idx < len(rules):
+                rule = rules[idx]
+                if hasattr(self, "manager_unnecessary_rule_enabled_var"):
+                    self.manager_unnecessary_rule_enabled_var.set(bool(rule.get("enabled", True)))
+                if hasattr(self, "manager_unnecessary_rule_action_var"):
+                    self.manager_unnecessary_rule_action_var.set(CREATE_RULE_ACTION_LABELS.get(normalize_create_rule_action(rule), CREATE_RULE_ACTION_LABELS[CREATE_RULE_ACTION_WARN]))
+        except Exception:
+            pass
+        self._manager_refresh_unnecessary_panel()
+
+    def _manager_active_unnecessary_rule_index(self):
+        rules = list(getattr(self, "manager_unnecessary_rules", []) or [])
+        if not rules:
+            return None
+        mapping = getattr(self, "manager_unnecessary_rule_label_to_index", {}) or {}
+        label = ""
+        try:
+            label = str(self.manager_unnecessary_rule_var.get() or "")
+        except Exception:
+            label = ""
+        idx = mapping.get(label)
+        if isinstance(idx, int) and 0 <= idx < len(rules):
+            return idx
+        return len(rules) - 1
+
+    def _manager_active_unnecessary_rule(self):
+        rules = list(getattr(self, "manager_unnecessary_rules", []) or [])
+        idx = self._manager_active_unnecessary_rule_index()
+        return rules[idx] if idx is not None and 0 <= idx < len(rules) else None
+
+    def _manager_create_unnecessary_rule_from_selected(self, paths_override=None):
+        ctx = self._manager_context(show_errors=True)
+        if not ctx:
+            return
+        cfg, dump_folder, load_folder, profile_dir = ctx
+        if paths_override:
+            source_paths = [Path(p) for p in paths_override]
+        else:
+            source_paths = list(self._manager_selected_paths())
+            if not source_paths and str(getattr(self, "manager_subtab_var", tk.StringVar(value="")).get()) == "unnecessary":
+                source_paths = list(self._manager_unnecessary_selected_paths())
+        paths = [Path(p) for p in source_paths if is_path_within(p, dump_folder)]
+        if not paths:
+            messagebox.showwarning("Create Rules", "Select one or more active dump textures first.")
+            return
+        try:
+            rule = build_unnecessary_rule_from_examples(paths, self.profile_display_label(self.current_profile_name))
+            rules = load_unnecessary_dump_rules(profile_dir)
+            rules.append(rule)
+            save_unnecessary_dump_rules(profile_dir, rules)
+            self.manager_unnecessary_rules = rules
+            self.manager_unnecessary_matches = []
+            self.log(f"Create Rules: created Warn-only rule '{rule['name']}' from {len(paths)} example(s).")
+            messagebox.showinfo("Create Rules", "Created Warn-only rule. Open Create Rules and use Show Matches before approving Auto-quarantine.")
+            self._manager_show_subtab("unnecessary")
+        except Exception as exc:
+            messagebox.showerror("Create Rules", str(exc))
+
+    def _update_custom_rule_resolution_state(self):
+        try:
+            mode_label = self.custom_rule_resolution_mode_var.get()
+            mode = CREATE_RULE_RESOLUTION_FROM_LABEL.get(mode_label, CREATE_RULE_RESOLUTION_ANY)
+            if mode == CREATE_RULE_RESOLUTION_CUSTOM:
+                self.custom_rule_resolution_entry.configure(state="normal")
+            else:
+                self.custom_rule_resolution_entry.configure(state="disabled")
+        except Exception:
+            pass
+
+    def _manager_create_custom_rule(self):
+        ctx = self._manager_context(show_errors=True)
+        if not ctx:
+            return
+        _cfg, _dump_folder, _load_folder, profile_dir = ctx
+        try:
+            scope_label = str(getattr(self, "custom_rule_scope_var", tk.StringVar(value=CREATE_RULE_SCOPE_LABELS[CREATE_RULE_SCOPE_GAME])).get() or CREATE_RULE_SCOPE_LABELS[CREATE_RULE_SCOPE_GAME])
+            action_label = str(getattr(self, "custom_rule_action_var", tk.StringVar(value=CREATE_RULE_ACTION_LABELS[CREATE_RULE_ACTION_WARN])).get() or CREATE_RULE_ACTION_LABELS[CREATE_RULE_ACTION_WARN])
+            type_label = str(getattr(self, "custom_rule_type_var", tk.StringVar(value=CREATE_RULE_TYPE_LABELS[CREATE_RULE_TYPE_ANY])).get() or CREATE_RULE_TYPE_LABELS[CREATE_RULE_TYPE_ANY])
+            color_label = str(getattr(self, "custom_rule_color_var", tk.StringVar(value=CREATE_RULE_COLOR_LABELS[CREATE_RULE_COLOR_ANY])).get() or CREATE_RULE_COLOR_LABELS[CREATE_RULE_COLOR_ANY])
+            resolution_mode_label = str(getattr(self, "custom_rule_resolution_mode_var", tk.StringVar(value=CREATE_RULE_RESOLUTION_LABELS[CREATE_RULE_RESOLUTION_ANY])).get() or CREATE_RULE_RESOLUTION_LABELS[CREATE_RULE_RESOLUTION_ANY])
+            resolution_mode = CREATE_RULE_RESOLUTION_FROM_LABEL.get(resolution_mode_label, CREATE_RULE_RESOLUTION_ANY)
+            dims = str(getattr(self, "custom_rule_resolution_var", tk.StringVar(value="")).get() or "").strip() if resolution_mode == CREATE_RULE_RESOLUTION_CUSTOM else ""
+            scope = CREATE_RULE_SCOPE_FROM_LABEL.get(scope_label, CREATE_RULE_SCOPE_GAME)
+            action = CREATE_RULE_ACTION_FROM_LABEL.get(action_label, CREATE_RULE_ACTION_WARN)
+            type_kind = CREATE_RULE_TYPE_FROM_LABEL.get(type_label, CREATE_RULE_TYPE_ANY)
+            color_kind = CREATE_RULE_COLOR_FROM_LABEL.get(color_label, CREATE_RULE_COLOR_ANY)
+            rule = build_manual_resolution_rule(
+                dims, "", self.profile_display_label(self.current_profile_name),
+                action=action, scope=scope, color_kind=color_kind, type_kind=type_kind
+            )
+            rules = load_unnecessary_dump_rules(profile_dir)
+            rules.append(rule)
+            save_unnecessary_dump_rules(profile_dir, rules)
+            self.manager_unnecessary_rules = load_unnecessary_dump_rules(profile_dir)
+            self.manager_unnecessary_matches = []
+            self.log(
+                f"Create Rules: added custom {CREATE_RULE_SCOPE_LABELS.get(scope, scope)} "
+                f"{CREATE_RULE_ACTION_LABELS.get(action, action)} rule '{rule['name']}' "
+                f"resolution={dims or 'any'} type={CREATE_RULE_TYPE_LABELS.get(type_kind, type_kind)} color={CREATE_RULE_COLOR_LABELS.get(color_kind, color_kind)}"
+            )
+            self._manager_show_subtab("unnecessary")
+        except Exception as exc:
+            messagebox.showerror("Custom Rule", str(exc))
+
+    def _manager_create_manual_resolution_rule(self):
+        ctx = self._manager_context(show_errors=True)
+        if not ctx:
+            return
+        _cfg, _dump_folder, _load_folder, profile_dir = ctx
+        dims = simpledialog.askstring(
+            "Manual Resolution Rule",
+            "Enter one or more resolutions to match exactly.\nExample: 640x368, 1024x512",
+            parent=self
+        )
+        if dims is None:
+            return
+        suffixes = simpledialog.askstring(
+            "Optional filename suffix",
+            "Optional: enter Dolphin-style final suffixes, e.g. 6.\nLeave blank to match the resolution only.",
+            parent=self
+        )
+        if suffixes is None:
+            suffixes = ""
+        try:
+            action_label = str(getattr(self, "manager_unnecessary_rule_action_var", tk.StringVar(value="Warn only")).get() or "Warn only")
+            action = CREATE_RULE_ACTION_FROM_LABEL.get(action_label, CREATE_RULE_ACTION_WARN)
+            rule = build_manual_resolution_rule(dims, suffixes, self.profile_display_label(self.current_profile_name), action=action)
+            rules = load_unnecessary_dump_rules(profile_dir)
+            rules.append(rule)
+            save_unnecessary_dump_rules(profile_dir, rules)
+            self.manager_unnecessary_rules = rules
+            self.manager_unnecessary_matches = []
+            self.log(f"Create Rules: created manual {CREATE_RULE_ACTION_LABELS.get(action, action)} rule '{rule['name']}' sizes={','.join(rule.get('dimensions', []))}")
+            self._manager_show_subtab("unnecessary")
+        except Exception as exc:
+            messagebox.showerror("Manual Resolution Rule", str(exc))
+
+    def _manager_apply_active_rule_switches(self, _event=None):
+        ctx = self._manager_context(show_errors=False)
+        if not ctx:
+            return
+        _cfg, _dump, _load, profile_dir = ctx
+        rules = load_unnecessary_dump_rules(profile_dir)
+        if not rules:
+            return
+        idx = self._manager_active_unnecessary_rule_index()
+        if idx is None or idx < 0 or idx >= len(rules):
+            return
+        try:
+            enabled = bool(self.manager_unnecessary_rule_enabled_var.get())
+        except Exception:
+            enabled = bool(rules[idx].get("enabled", True))
+        try:
+            label = str(self.manager_unnecessary_rule_action_var.get() or "")
+            action = CREATE_RULE_ACTION_FROM_LABEL.get(label, normalize_create_rule_action(label))
+        except Exception:
+            action = normalize_create_rule_action(rules[idx])
+        rules[idx]["enabled"] = enabled
+        rules[idx]["action"] = action
+        rules[idx]["approved_auto_quarantine"] = action == CREATE_RULE_ACTION_QUARANTINE
+        save_unnecessary_dump_rules(profile_dir, rules)
+        self.manager_unnecessary_rules = rules
+        self._manager_refresh_unnecessary_panel()
+
+    def _manager_show_unnecessary_matches(self):
+        ctx = self._manager_context(show_errors=True)
+        if not ctx:
+            return
+        cfg, dump_folder, load_folder, profile_dir = ctx
+        rule = self._manager_active_unnecessary_rule()
+        if not rule:
+            messagebox.showwarning("Create Rules", "Create a rule first.")
+            return
+        result = find_unnecessary_rule_matches(dump_folder, profile_dir, rule=rule, process_tmp=bool(cfg.get("process_tmp_image_files", True)))
+        self.manager_unnecessary_matches = result.get("matches", [])
+        self.log(f"Create Rules: rule '{rule.get('name')}' matched {len(self.manager_unnecessary_matches)} file(s).")
+        self._manager_refresh_unnecessary_panel()
+
+    def _manager_quarantine_unnecessary_matches(self):
+        ctx = self._manager_context(show_errors=True)
+        if not ctx:
+            return
+        cfg, dump_folder, load_folder, profile_dir = ctx
+        if not getattr(self, "manager_unnecessary_matches", None):
+            self._manager_show_unnecessary_matches()
+        matches = list(getattr(self, "manager_unnecessary_matches", []) or [])
+        if not matches:
+            messagebox.showinfo("Create Rules", "No matches to quarantine.")
+            return
+        if not messagebox.askyesno("Auto quarantine matches", f"Move {len(matches):,} matching dumps to reversible quarantine?\n\nReview the preview list first if you are unsure. No files will be permanently deleted."):
+            return
+        session = create_rules_quarantine_session(profile_dir)
+        batch_id = create_rules_batch_id("matches")
+        moved, failures = quarantine_dumps_bulk(matches, dump_folder, session, manifest_flush_every=500, batch_id=batch_id)
+        self.manager_unnecessary_matches = []
+        self.log(f"Create Rules: quarantined {len(moved)} rule match candidate(s), failed={len(failures)}. Quarantine: {session}, batch={batch_id}")
+        messagebox.showinfo("Create Rules", f"Quarantined {len(moved):,} file(s).\nFailed: {len(failures):,}\n\nGame quarantine:\n{session}\n\nBatch:\n{batch_id}")
+        self._manager_refresh_async(force=True)
+        self._manager_refresh_unnecessary_panel()
+
+    def _manager_approve_unnecessary_rule(self):
+        ctx = self._manager_context(show_errors=True)
+        if not ctx:
+            return
+        _cfg, _dump, _load, profile_dir = ctx
+        rules = load_unnecessary_dump_rules(profile_dir)
+        if not rules:
+            messagebox.showwarning("Create Rules", "No rule to approve.")
+            return
+        idx = self._manager_active_unnecessary_rule_index()
+        if idx is None:
+            return
+        rules[idx]["action"] = CREATE_RULE_ACTION_QUARANTINE
+        rules[idx]["approved_auto_quarantine"] = True
+        save_unnecessary_dump_rules(profile_dir, rules)
+        self.manager_unnecessary_rules = rules
+        self.log(f"Create Rules: set Exclusion + quarantine for '{rules[idx].get('name')}'.")
+        self._manager_refresh_unnecessary_panel()
+
+    def _manager_disable_unnecessary_rule(self):
+        ctx = self._manager_context(show_errors=True)
+        if not ctx: return
+        _cfg, _dump, _load, profile_dir = ctx
+        rules = load_unnecessary_dump_rules(profile_dir)
+        if not rules: return
+        idx = self._manager_active_unnecessary_rule_index()
+        if idx is None: return
+        rules[idx]["enabled"] = not bool(rules[idx].get("enabled", True))
+        save_unnecessary_dump_rules(profile_dir, rules)
+        self.manager_unnecessary_rules = rules
+        self._manager_refresh_unnecessary_panel()
+
+    def _manager_delete_unnecessary_rule(self):
+        ctx = self._manager_context(show_errors=True)
+        if not ctx: return
+        _cfg, _dump, _load, profile_dir = ctx
+        rules = load_unnecessary_dump_rules(profile_dir)
+        if not rules: return
+        idx = self._manager_active_unnecessary_rule_index()
+        if idx is None: return
+        if messagebox.askyesno("Delete rule", f"Delete rule '{rules[idx].get('name')}'?\nThis does not delete or restore any files."):
+            rules.pop(idx)
+            save_unnecessary_dump_rules(profile_dir, rules)
+            self.manager_unnecessary_rules = rules
+            self.manager_unnecessary_matches = []
+            self._manager_refresh_unnecessary_panel()
+
+    def _manager_mark_selected_unnecessary_safe(self, paths_override=None):
+        ctx = self._manager_context(show_errors=True)
+        if not ctx: return
+        _cfg, dump_folder, _load, profile_dir = ctx
+        if paths_override:
+            source_paths = [Path(p) for p in paths_override]
+        elif str(getattr(self, "manager_subtab_var", tk.StringVar(value="")).get()) == "unnecessary":
+            source_paths = list(self._manager_unnecessary_selected_paths()) or list(self._manager_selected_paths())
+        else:
+            source_paths = list(self._manager_selected_paths())
+        paths = [str(Path(p)) for p in source_paths if is_path_within(p, dump_folder)]
+        if not paths:
+            messagebox.showwarning("Create Rules", "Select active dump textures to mark safe.")
+            return
+        safe = load_unnecessary_safe(profile_dir)
+        safe.update(paths)
+        save_unnecessary_safe(profile_dir, safe)
+        self.log(f"Create Rules: marked {len(paths)} file(s) safe for this profile.")
+        self._manager_refresh_unnecessary_panel()
+
+    def _manager_restore_last_unnecessary_batch(self):
+        ctx = self._manager_context(show_errors=True)
+        if not ctx: return
+        cfg, dump_folder, _load, profile_dir = ctx
+        rows = []
+        for _stamp, qpath, meta in iter_quarantined_images(profile_dir, dump_folder, bool(cfg.get("process_tmp_image_files", True))):
+            if str(meta.get("category")) == "unnecessary_pattern":
+                rows.append((qpath, meta))
+        if not rows:
+            messagebox.showinfo("Create Rules", "No create-rules quarantine batch found.")
+            return
+        # Restore only the newest Create Rules batch. New builds store all
+        # Create Rules quarantines in one per-game folder, so use batch_id from
+        # the manifest. Older timestamped sessions fall back to session_dir.
+        def _batch_key(meta):
+            return str(meta.get("batch_id") or meta.get("session_dir") or "")
+        newest_key = _batch_key(rows[0][1])
+        targets = [p for p, meta in rows if _batch_key(meta) == newest_key]
+        if not messagebox.askyesno("Restore last batch", f"Restore {len(targets):,} files from the latest Create Rules quarantine batch?\n\nBatch: {newest_key}"):
+            return
+        restored = failed = 0
+        for p in targets:
+            try:
+                status, _target = restore_quarantined_dump(p, profile_dir, dump_folder, overwrite=False)
+                if status == "restored": restored += 1
+                else: failed += 1
+            except Exception:
+                failed += 1
+        self.log(f"Create Rules: restored last batch files={restored}, failed/conflict={failed}.")
+        self._manager_refresh_async(force=True)
+        self._manager_refresh_unnecessary_panel()
 
     def open_texture_manager(self):
         """Open the integrated Texture Manager tab instead of a separate Toplevel window."""
@@ -12779,12 +15977,16 @@ class V11App(App):
             watching = False
         active = watching or bool(getattr(self, "batch_active", False))
         visible = self._manager_tab_is_visible()
-        if not visible and not active:
+        if not visible:
+            # Memory saver: while watching/batch is active, background Texture
+            # Manager rescans can hold very large path/metadata lists in RAM.
+            # Refresh automatically only when the Texture Manager tab is visible;
+            # Dashboard counts still come from lightweight worker stats.
             return
         now = time.time()
-        min_interval = 2.5 if visible else 5.0
+        min_interval = 3.5 if active else 6.0
         due_to_dirty = bool(getattr(self, "manager_dirty", False))
-        periodic_due = active and (now - float(getattr(self, "manager_last_auto_refresh_at", 0.0) or 0.0) >= 6.0)
+        periodic_due = active and (now - float(getattr(self, "manager_last_auto_refresh_at", 0.0) or 0.0) >= 20.0)
         if (due_to_dirty or periodic_due) and not getattr(self, "manager_scan_running", False):
             try:
                 self.manager_dirty = False
@@ -12805,8 +16007,37 @@ class V11App(App):
         if not ctx:
             return
         cfg, dump_folder, load_folder, profile_dir = ctx
-        if self.manager_scan_running and not force:
+        context_key=(self.current_profile_name,str(dump_folder),str(load_folder))
+        if context_key != getattr(self,'manager_view_context',context_key):
+            self.manager_filter_generation+=1
+            self.manager_has_selected_initial=False
+            self.manager_all_files=[]
+            self.manager_visible_entries=[]
+            self.manager_visible_files=[]
+            self.manager_quarantined_files=[]
+            self.manager_orphaned_outputs=[]
+            self.manager_quarantine_metadata={}
+            self.manager_output_status={}
+            self.manager_visual_status={}
+            self.manager_transparency_status={}
+            self.manager_file_stats={}
+            if hasattr(self,'manager_list_rows_var'):
+                self.manager_list_rows_var.set(())
+            else:
+                self.manager_list.delete(0,'end')
+            self.manager_rendered_rows=()
+            self._manager_clear_preview('Loading textures for the selected profile…')
+        self.manager_view_context=context_key
+        if self.manager_scan_running:
+            self.manager_refresh_pending = bool(force or getattr(self,'manager_refresh_pending',False))
+            if context_key != getattr(self,'manager_scan_context',context_key):
+                self.manager_refresh_pending=True
+                cancel=getattr(self,'manager_scan_cancel',None)
+                if cancel is not None:
+                    cancel.set()
             return
+        self.manager_scan_context=context_key
+        self.manager_scan_cancel=cancel_scan=threading.Event()
         self.manager_scan_generation += 1
         generation = self.manager_scan_generation
         self.manager_scan_running = True
@@ -12848,6 +16079,9 @@ class V11App(App):
             orphan_items = []
             try:
                 for p in dump_folder.rglob("*"):
+                    if cancel_scan.is_set():
+                        self.manager_async_q.put(('scan_cancelled',generation))
+                        return
                     if not p.is_file() or is_inside_alpha_output_folder(p, dump_folder):
                         continue
                     if not is_image_like(p, process_tmp):
@@ -12873,6 +16107,10 @@ class V11App(App):
                         transparency_status[key] = bool(previous_transparency_status.get(key, False))
                     else:
                         file_stats[key] = {"mtime": stamp, "size": size_bytes, "dimensions": None, "pixels": 0}
+                    fast_dim = _image_dimensions_from_filename(p)
+                    if fast_dim and not file_stats[key].get("dimensions"):
+                        file_stats[key]["dimensions"] = fast_dim
+                        file_stats[key]["pixels"] = int(fast_dim[0]) * int(fast_dim[1])
                     items.append((stamp, p))
                     try:
                         expected_out = routed_output_path_for_input(p, dump_folder, load_folder, cfg)
@@ -12900,6 +16138,7 @@ class V11App(App):
                             transparency_status[key] = bool(previous_transparency_status.get(key, False))
                 items.sort(key=lambda item: item[0], reverse=True)
                 result = [p for _stamp, p in items]
+                unnecessary_warning = summarize_suspicious_dump_groups(result)
 
                 # Orphaned outputs are replacement/load files that no longer have
                 # a matching dump texture in the active Dump folder. They are a
@@ -12907,6 +16146,9 @@ class V11App(App):
                 # never mixed with active dumps or queued for processing.
                 if load_folder.exists():
                     for out_path in load_folder.rglob("*"):
+                        if cancel_scan.is_set():
+                            self.manager_async_q.put(('scan_cancelled',generation))
+                            return
                         if not out_path.is_file() or is_inside_alpha_output_folder(out_path, load_folder):
                             continue
                         # Some emulators keep their dump folder inside the
@@ -12967,6 +16209,9 @@ class V11App(App):
                 for stamp, qpath, metadata in iter_quarantined_images(
                     profile_dir, dump_folder, process_tmp
                 ):
+                    if cancel_scan.is_set():
+                        self.manager_async_q.put(('scan_cancelled',generation))
+                        return
                     try:
                         qstat = qpath.stat()
                         qsize = qstat.st_size
@@ -13009,18 +16254,20 @@ class V11App(App):
                 quarantined_result = [p for _stamp, p in quarantine_items]
                 error = None
             except Exception as exc:
+                unnecessary_warning = None
                 result = []
                 output_status = {}
                 visual_status = {}
                 transparency_status = {}
                 file_stats = {}
+                unnecessary_warning = None
                 quarantined_result = []
                 orphaned_result = []
                 quarantine_metadata = {}
                 error = str(exc)
             self.manager_async_q.put((
                 "scan", generation, result, quarantined_result, orphaned_result, quarantine_metadata,
-                output_status, visual_status, transparency_status, file_stats, error
+                output_status, visual_status, transparency_status, file_stats, error, unnecessary_warning
             ))
 
         self._manager_start_async_poll()
@@ -13042,29 +16289,40 @@ class V11App(App):
             kind = item[0]
             if kind == "scan":
                 (_kind, generation, files, quarantined_files, orphaned_outputs, quarantine_metadata,
-                 output_status, visual_status, transparency_status, file_stats, error) = item
+                 output_status, visual_status, transparency_status, file_stats, error, unnecessary_warning) = item
                 self._manager_finish_scan(
                     generation, files, quarantined_files, orphaned_outputs, quarantine_metadata,
-                    output_status, visual_status, transparency_status, file_stats, error
+                    output_status, visual_status, transparency_status, file_stats, error, unnecessary_warning
                 )
             elif kind == "preview":
                 _kind, generation, dump_img, load_img, dump_dims, load_dims = item
                 self.manager_preview_jobs = max(0, self.manager_preview_jobs - 1)
                 self._manager_finish_preview(generation, dump_img, load_img, dump_dims, load_dims)
+                self._manager_dispatch_preview()
+            elif kind == 'scan_cancelled' and item[1] == self.manager_scan_generation:
+                self.manager_scan_running=False
+                self._manager_run_pending_refresh()
         if self.manager_scan_running or self.manager_preview_jobs or not self.manager_async_q.empty():
             self.manager_async_poll_after = self.after(50, self._manager_poll_async)
 
     def _manager_finish_scan(
         self, generation, files, quarantined_files, orphaned_outputs, quarantine_metadata,
-        output_status, visual_status, transparency_status, file_stats=None, error=None
+        output_status, visual_status, transparency_status, file_stats=None, error=None, unnecessary_warning=None
     ):
         if generation != self.manager_scan_generation:
             return
         self.manager_scan_running = False
+        ctx=self._manager_context(show_errors=False)
+        current_context=(self.current_profile_name,str(ctx[1]),str(ctx[2])) if ctx else None
+        if current_context != getattr(self,'manager_scan_context',current_context):
+            self.manager_refresh_pending=bool(ctx)
+            self._manager_run_pending_refresh()
+            return
         if error:
             self.manager_scan_badge_var.set("Scan failed")
             self.manager_scan_badge.configure(bg="#3b2024", fg="#ff9ba3")
             self.log(f"Texture Manager scan failed: {error}")
+            self._manager_run_pending_refresh()
             return
         self.manager_all_files = files
         self.manager_quarantined_files = list(quarantined_files or [])
@@ -13074,6 +16332,11 @@ class V11App(App):
         self.manager_visual_status = dict(visual_status or {})
         self.manager_transparency_status = dict(transparency_status or {})
         self.manager_file_stats = dict(file_stats or {})
+        self.manager_unnecessary_warning = unnecessary_warning
+        try:
+            self._manager_update_unnecessary_warning()
+        except Exception:
+            pass
         mask_count = sum(1 for value in self.manager_visual_status.values() if value)
         transparent_count = sum(1 for value in self.manager_transparency_status.values() if value)
         existing_count = sum(1 for path in files if self.manager_output_status.get(str(path), False))
@@ -13084,6 +16347,18 @@ class V11App(App):
         )
         self.manager_scan_badge.configure(bg="#123832", fg="#7ff0df")
         self._manager_apply_filter()
+        self._manager_run_pending_refresh()
+
+    def _manager_run_pending_refresh(self):
+        if getattr(self,'manager_refresh_pending',False):
+            self.manager_refresh_pending=False
+            self.after_idle(lambda:self._manager_refresh_async(force=True))
+
+    def _manager_schedule_filter(self):
+        pending=getattr(self,'manager_filter_after',None)
+        if pending is not None:
+            self.after_cancel(pending)
+        self.manager_filter_after=self.after(180,self._manager_apply_filter)
 
     def _manager_filter_changed(self):
         # Quarantined and Orphaned are separate data sources, not attributes of
@@ -13107,6 +16382,14 @@ class V11App(App):
         finally:
             self._manager_filter_changing = False
         self._manager_update_filter_button()
+        try:
+            filter_vars = getattr(self, "manager_filter_vars", {})
+            qvar = filter_vars.get("quarantined")
+            if qvar is not None and qvar.get():
+                self._manager_refresh_async(force=True)
+                return
+        except Exception:
+            pass
         self._manager_apply_filter()
 
     def _manager_clear_filters(self):
@@ -13157,13 +16440,20 @@ class V11App(App):
         old code auto-selected the first texture after reinsert. That made the
         manager jump back to the first texture during normal watching.
         """
-        state = {"selected_keys": [], "primary_key": None, "top_key": None, "top_index": 0, "yview": None}
+        state = {"selected_keys": [], "primary_key": None, "top_key": None, "top_index": 0, "yview": None,
+                 "top_offset":0,"active_key":None,"anchor_key":None,"xview":None,"had_rows":False}
         lb = getattr(self, "manager_list", None)
         entries = getattr(self, "manager_visible_entries", []) or []
+        state['had_rows']=bool(entries)
         if lb is None:
             return state
         try:
             state["yview"] = tuple(lb.yview())
+            state['xview']=tuple(lb.xview())
+            for name in ('active','anchor'):
+                index=int(lb.index(name))
+                if index<len(entries) and entries[index] is not None:
+                    state[name+'_key']=str(entries[index])
         except Exception:
             state["yview"] = None
         try:
@@ -13176,6 +16466,7 @@ class V11App(App):
                 entry = entries[idx]
                 if entry is not None:
                     state["top_key"] = str(entry)
+                    state['top_offset']=idx-state['top_index']
                     break
         selected = []
         try:
@@ -13247,42 +16538,46 @@ class V11App(App):
             if focus_idx is None:
                 focus_idx = restored_indices[0]
             try:
-                lb.activate(focus_idx)
-                lb.see(focus_idx)
+                lb.activate(key_to_indices.get(state.get('active_key'),[focus_idx])[0])
+                lb.selection_anchor(key_to_indices.get(state.get('anchor_key'),[focus_idx])[0])
             except Exception:
                 pass
-            self._manager_on_select()
-            return True
 
-        # No selected texture survived the refresh. Keep the user's current
-        # scroll neighborhood if possible, but do not force-select the first
-        # texture unless this is an initial empty selection load.
+        # Restore the viewport independently of selection. Calling see() on
+        # a selected row would move the user's scroll position on every update.
         if top_key in key_to_indices:
             try:
-                lb.see(key_to_indices[top_key][0])
+                lb.yview(max(0,key_to_indices[top_key][0]-int(state.get('top_offset',0))))
             except Exception:
                 pass
-            return False
-
-        yview = state.get("yview")
-        if isinstance(yview, (list, tuple)) and yview:
+        else:
             try:
-                lb.yview_moveto(float(yview[0]))
+                lb.yview(min(int(state.get('top_index',0)),max(0,len(entries)-1)))
             except Exception:
                 pass
+        try:
+            if state.get('xview'):
+                lb.xview_moveto(state['xview'][0])
+        except Exception:
+            pass
+        if restored_indices:
+            return True
 
-        if allow_initial_select and not selected_keys and first_texture_index is not None:
+        if allow_initial_select and not state.get('had_rows') and not selected_keys and first_texture_index is not None:
             try:
                 lb.selection_set(first_texture_index)
                 lb.activate(first_texture_index)
                 lb.see(first_texture_index)
             except Exception:
                 pass
-            self._manager_on_select()
             return True
         return False
 
     def _manager_apply_filter(self):
+        pending=getattr(self,'manager_filter_after',None)
+        if pending is not None:
+            self.after_cancel(pending)
+            self.manager_filter_after=None
         if not hasattr(self, "manager_list"):
             return
         previous_state = self._manager_capture_list_state()
@@ -13377,7 +16672,7 @@ class V11App(App):
             is_exc = exception_flag(p)
             is_mask = bool(self.manager_visual_status.get(str(p), False))
             is_transparent = bool(self.manager_transparency_status.get(str(p), False))
-            changed = bool((not filter_quarantined) and (not filter_orphaned) and dump_folder and texture_override_key(p, dump_folder) in override_keys)
+            changed = bool(override_keys and (not filter_quarantined) and (not filter_orphaned) and dump_folder and texture_override_key(p, dump_folder) in override_keys)
             quarantine_meta = self.manager_quarantine_metadata.get(str(p), {}) if filter_quarantined else {}
             output_ready = True if filter_orphaned else bool(self.manager_output_status.get(str(p), False))
 
@@ -13542,9 +16837,7 @@ class V11App(App):
         max_rows = 10000
         limited_rows = rows[:max_rows]
         limited_entries = entries[:max_rows]
-        self.manager_visible_entries = limited_entries
-        self.manager_visible_files = [e for e in limited_entries if e is not None]
-        shown = len(self.manager_visible_files)
+        shown = sum(e is not None for e in limited_entries)
         total = len(source_files)
         suffix = " (first 10,000 rows shown)" if len(rows) > len(limited_rows) else ""
         active_parts = []
@@ -13570,8 +16863,23 @@ class V11App(App):
         if group_code != "none":
             active_parts.append(f"Group: {manager_group_label(group_code)}")
         filter_suffix = f"  •  {' + '.join(active_parts)}" if active_parts else ""
-        self.manager_count_var.set(f"Loading {shown:,} textures…")
-        self.manager_list.delete(0, "end")
+        # Keep the existing list interactive until a complete replacement is
+        # ready. Never expose a partial row/index map to selection handlers.
+        rows_changed=(tuple(limited_rows)!=getattr(self,'manager_rendered_rows',None)
+                      or limited_entries!=getattr(self,'manager_visible_entries',[]))
+        if rows_changed:
+            self.manager_visible_entries=limited_entries
+            self.manager_visible_files=[e for e in limited_entries if e is not None]
+            if not hasattr(self,'manager_list_rows_var'):
+                self.manager_list_rows_var=tk.Variable(master=self.manager_list)
+                self.manager_list.configure(listvariable=self.manager_list_rows_var)
+            self.manager_list_rows_var.set(tuple(limited_rows))
+            self.manager_rendered_rows=tuple(limited_rows)
+            self._manager_restore_list_state(generation,previous_state,
+                allow_initial_select=not getattr(self,'manager_has_selected_initial',False))
+            if self.manager_list.curselection():
+                self.manager_has_selected_initial=True
+        self.manager_count_var.set(f"{shown:,} shown / {total:,} total{suffix}{filter_suffix}")
         if shown == 0:
             self.manager_count_var.set(f"0 shown / {total:,} total{filter_suffix}")
             self._manager_clear_preview(
@@ -13579,21 +16887,10 @@ class V11App(App):
                 else ("No orphaned outputs match the current filter." if filter_orphaned else "No textures match the current filter.")
             )
             return
-        self._manager_insert_rows(generation, limited_rows, 0, total, suffix + filter_suffix, shown, previous_state)
-
-    def _manager_insert_rows(self, generation, rows, start, total, suffix, texture_count=None, previous_state=None):
-        if generation != self.manager_filter_generation:
-            return
-        end = min(len(rows), start + 350)
-        for row in rows[start:end]:
-            self.manager_list.insert("end", row)
-        self.manager_count_var.set(f"{end:,} / {len(rows):,} rows loaded")
-        if end < len(rows):
-            self.after(1, lambda: self._manager_insert_rows(generation, rows, end, total, suffix, texture_count, previous_state))
-            return
-        shown = texture_count if texture_count is not None else len(rows)
-        self.manager_count_var.set(f"{shown:,} shown / {total:,} total{suffix}")
-        self._manager_restore_list_state(generation, previous_state, allow_initial_select=True)
+        if self.manager_list.curselection():
+            self._manager_on_select()
+        elif rows_changed and previous_state.get('selected_keys'):
+            self._manager_clear_preview('The selected texture is no longer in this view.')
 
     def _manager_selected_paths(self):
         out = []
@@ -13652,10 +16949,10 @@ class V11App(App):
         override = overrides.get(key)
         override_profile = find_workflow_profile(override) if override else None
         game_default = normalize_faithfulness_preset(cfg.get("faithfulness_preset", "Clean Heart"))
-        effective = override_profile["name"] if override_profile else game_default
+        effective = effective_texture_preset(p,cfg,overrides)
         self.manager_preset_var.set(override_profile["name"] if override_profile else TEXTURE_PRESET_INHERIT)
         self.manager_preset_status_var.set(
-            f"Effective mode: {effective}" + ("  •  texture override" if override_profile else "  •  game default")
+            f"Effective mode: {effective}" + ("  •  texture override" if override_profile else "  •  custom size routing" if cfg.get('size_routing_enabled') else "  •  game default")
         )
         self.manager_info_var.set(
             f"{p.name}{multi}  •  {texture_kind}  •  Transparency: {transparency}  •  "
@@ -13666,10 +16963,36 @@ class V11App(App):
         self._manager_load_preview_async(p, out)
 
     def _manager_load_preview_async(self, dump_path, load_path):
+        def stamp(path):
+            if path is None:
+                return None
+            try:
+                stat=Path(path).stat()
+                return (str(path),stat.st_mtime_ns,stat.st_size)
+            except OSError:
+                return (str(path),None,None)
+        signature=(stamp(dump_path),stamp(load_path))
+        if signature==getattr(self,'manager_preview_signature',None):
+            suffix=('  •  Loading preview…' if self.manager_preview_jobs else
+                    getattr(self,'manager_preview_dimensions_text',''))
+            self.manager_info_var.set(self.manager_info_var.get()+suffix)
+            return
+        self.manager_preview_signature=signature
         self.manager_preview_generation += 1
-        self.manager_preview_jobs += 1
         generation = self.manager_preview_generation
         self.manager_info_var.set(self.manager_info_var.get() + "  •  Loading preview…")
+        # A single decoder plus one latest request bounds memory and prevents
+        # old selections queuing dozens of full-resolution preview images.
+        self.manager_preview_request=(generation,dump_path,load_path)
+        self._manager_dispatch_preview()
+
+    def _manager_dispatch_preview(self):
+        request=getattr(self,'manager_preview_request',None)
+        if not request or self.manager_preview_jobs:
+            return
+        self.manager_preview_request=None
+        generation,dump_path,load_path=request
+        self.manager_preview_jobs=1
 
         def worker():
             dump_img = load_img = None
@@ -13707,6 +17030,7 @@ class V11App(App):
             dims = f"  •  {dump_dims[0]}×{dump_dims[1]}"
         elif load_dims:
             dims = f"  •  Output {load_dims[0]}×{load_dims[1]}"
+        self.manager_preview_dimensions_text=dims
         self.manager_info_var.set(base + dims)
         self._manager_render_previews()
 
@@ -13745,18 +17069,42 @@ class V11App(App):
         )
 
     def _manager_clear_preview(self, message="Select a texture to inspect it."):
+        self.manager_preview_generation+=1
+        self.manager_preview_request=None
+        self.manager_preview_signature=None
+        self.manager_preview_dimensions_text=''
         self.manager_dump_pil = None
         self.manager_load_pil = None
         self.manager_info_var.set(message)
         self.manager_preset_status_var.set("Game default follows the active profile")
         self._manager_render_previews()
 
+    def _manager_open_material_synthesis_lab(self):
+        """Preview-only second ComfyUI material pass for one opaque surface texture."""
+        paths = self._manager_selected_paths()
+        if len(paths) != 1:
+            messagebox.showinfo("Material Synthesis Lab", "Select exactly one active texture.")
+            return
+        ctx = self._manager_context(show_errors=True)
+        if not ctx:
+            return
+        cfg, dump_folder, load_folder, profile_dir = ctx
+        if str(paths[0]) in getattr(self, "manager_quarantine_metadata", {}):
+            messagebox.showinfo("Material Synthesis Lab", "Restore the texture from quarantine first.")
+            return
+        try:
+            import material_synthesis_lab
+            material_synthesis_lab.open_material_synthesis_lab(
+                self, paths[0], cfg, dump_folder, load_folder, profile_dir)
+        except Exception as exc:
+            messagebox.showerror("Material Synthesis Lab", str(exc))
+
     def _manager_compare_modes(self):
         paths = self._manager_selected_paths()
         if len(paths) != 1:
             messagebox.showinfo(
                 "Compare modes",
-                "Select exactly one active texture to compare Original, Clean Heart and Strong Believer."
+                "Select exactly one active texture to compare Original, Clean Heart, Strong Believer and Fruitful Seed."
             )
             return
         source = Path(paths[0])
@@ -13784,6 +17132,290 @@ class V11App(App):
             except Exception:
                 pass
         self.manager_compare_window = TextureComparisonViewer(self, source, cfg)
+
+    def _manager_ab_selected_context(self):
+        paths = self._manager_selected_paths()
+        if len(paths) != 1:
+            messagebox.showinfo("Output A/B", "Select exactly one active dump texture.")
+            return None
+        ctx = self._manager_context(show_errors=True)
+        if not ctx:
+            return None
+        cfg, dump_folder, load_folder, profile_dir = ctx
+        source = Path(paths[0])
+        if not source.is_file() or str(source) in self.manager_quarantine_metadata:
+            messagebox.showinfo("Output A/B", "Select an active, non-quarantined texture.")
+            return None
+        output = routed_output_path_for_input(source, dump_folder, load_folder, cfg)
+        if not output.is_file():
+            messagebox.showinfo("Output A/B", "The current output is missing. Create it first.")
+            return None
+        digest = hashlib.sha256(texture_override_key(source, dump_folder).encode('utf-8')).hexdigest()[:24]
+        baseline = profile_dir / 'comparison_baselines' / (digest + '.png')
+        return source, output, baseline
+
+    def _manager_save_ab_baseline(self):
+        context = self._manager_ab_selected_context()
+        if context is None:
+            return
+        source, output, baseline = context
+        if baseline.exists() and not messagebox.askyesno(
+                "Replace comparison baseline", "Replace the existing A/B baseline with this output?"
+                "\n\nThis affects only the comparison snapshot, not emulator outputs."):
+            return
+        try:
+            baseline.parent.mkdir(parents=True, exist_ok=True)
+            with Image.open(output) as img:
+                img.verify()
+            import shutil
+            temporary = baseline.with_suffix('.png.tmp')
+            try:
+                shutil.copy2(output, temporary)
+                temporary.replace(baseline)
+            finally:
+                temporary.unlink(missing_ok=True)
+            self.log(f"A/B baseline saved for {source.name}: {baseline.name}")
+            messagebox.showinfo("Output A/B", "Current output saved as baseline A.\n"
+                                "Recreate the texture, then choose Compare A/B against current.")
+        except Exception as exc:
+            messagebox.showerror("Output A/B", str(exc))
+
+    def _manager_compare_ab_output(self):
+        context = self._manager_ab_selected_context()
+        if context is None:
+            return
+        source, output, baseline = context
+        if not baseline.is_file():
+            messagebox.showinfo("Output A/B", "No saved baseline for this texture.\n"
+                                "Right-click -> Save output as A/B baseline first.")
+            return
+        if not PIL_AVAILABLE:
+            messagebox.showerror("Output A/B", "Pillow is required to compare images.")
+            return
+        try:
+            with Image.open(baseline) as image:
+                dims_a = image.size
+                a = image.convert('RGB')
+                a.thumbnail((980, 650), Image.Resampling.LANCZOS)
+                a = a.copy()
+            with Image.open(output) as image:
+                dims_b = image.size
+                b = image.convert('RGB')
+                b.thumbnail((980, 650), Image.Resampling.LANCZOS)
+                b = b.copy()
+            # Normalize only in the preview. The real on-disk images are unmodified.
+            display_size = (max(a.width, b.width), max(a.height, b.height))
+            def contain(image):
+                if image.size != display_size:
+                    image = image.resize(display_size, Image.Resampling.LANCZOS)
+                return image
+            a, b = contain(a), contain(b)
+        except Exception as exc:
+            messagebox.showerror("Output A/B", str(exc))
+            return
+        dlg = tk.Toplevel(self)
+        dlg.title(f"Output A/B — {source.name}")
+        dlg.geometry('1060x820')
+        dlg.configure(bg='#0b121a')
+        tk.Label(dlg, text=f"Baseline A: {dims_a[0]}×{dims_a[1]}  |  Current B: {dims_b[0]}×{dims_b[1]}",
+                 bg='#0b121a', fg='#e3edf4', font=('Segoe UI', 11)).pack(pady=(12, 4))
+        tk.Label(dlg, text='Drag the wipe slider. Left side = saved baseline, right side = current output. '
+                 'Preview only; original files are never edited.',
+                 bg='#0b121a', fg='#8bb5b8', font=('Segoe UI', 9)).pack(pady=(0, 10))
+        canvas = tk.Canvas(dlg, bg='#070b10', highlightthickness=0, width=990, height=670)
+        canvas.pack(fill='both', expand=True, padx=12, pady=8)
+        pct = tk.DoubleVar(value=50.0)
+        state = {'photo': None}
+        def render(_=None):
+            if not canvas.winfo_exists():
+                return
+            w, h = max(60, canvas.winfo_width()), max(60, canvas.winfo_height())
+            scale = min(1.0, (w-20)/display_size[0], (h-20)/display_size[1])
+            target = (max(1, round(display_size[0]*scale)), max(1, round(display_size[1]*scale)))
+            left = a.resize(target, Image.Resampling.LANCZOS) if a.size != target else a
+            right = b.resize(target, Image.Resampling.LANCZOS) if b.size != target else b
+            split = int(target[0] * float(pct.get()) / 100)
+            composed = left.copy()
+            if split < target[0]:
+                composed.paste(right.crop((split, 0, target[0], target[1])), (split, 0))
+            state['photo'] = ImageTk.PhotoImage(composed)
+            canvas.delete('all')
+            x,y=w//2,h//2
+            canvas.create_image(x, y, image=state['photo'], anchor='center')
+            edge=x - target[0]//2 + split
+            canvas.create_line(edge, y-target[1]//2, edge, y+target[1]//2, fill='#56d4bf', width=2)
+            canvas.create_text(16, 16, text='A: Baseline', fill='white', anchor='nw')
+            canvas.create_text(w-16, 16, text='B: Current', fill='white', anchor='ne')
+        tk.Scale(dlg, from_=0, to=100, orient='horizontal', resolution=1, variable=pct,
+                 command=render, bg='#0b121a', fg='white', highlightthickness=0,
+                 troughcolor='#243848', length=850, label='Wipe position (%)').pack(fill='x', padx=18, pady=10)
+        canvas.bind('<Configure>', render)
+        dlg.after(50, render)
+        self.log(f"A/B preview opened for {source.name}; A={dims_a}, B={dims_b}")
+
+    def _build_manager_context_menu(self):
+        self.manager_context_menu = tk.Menu(
+            self,
+            tearoff=False,
+            bg="#101a25",
+            fg="#e4edf4",
+            activebackground="#17443f",
+            activeforeground="#ffffff",
+            bd=0,
+        )
+        self.manager_context_menu.add_command(
+            label="Add selected to Create Rule",
+            command=lambda: self._manager_create_unnecessary_rule_from_selected(
+                paths_override=list(getattr(self, "_manager_context_menu_paths", []) or [])
+            )
+        )
+        self.manager_context_menu.add_command(
+            label="Exclude selected from Create Rules",
+            command=lambda: self._manager_mark_selected_unnecessary_safe(
+                paths_override=list(getattr(self, "_manager_context_menu_paths", []) or [])
+            )
+        )
+        self.manager_context_menu.add_separator()
+        self.manager_context_menu.add_command(label="Compare modes", command=self._manager_compare_modes)
+        self.manager_context_menu.add_command(label="Material Synthesis Lab (clean texture detail)", command=self._manager_open_material_synthesis_lab)
+        self.manager_context_menu.add_command(label="Save current output as A/B baseline", command=self._manager_save_ab_baseline)
+        self.manager_context_menu.add_command(label="Compare A/B baseline vs current", command=self._manager_compare_ab_output)
+        self.manager_context_menu.add_command(label="Recreate selected", command=self._manager_recreate_selected)
+        self.manager_context_menu.add_command(label="Recreate selected at 2K", command=lambda: self._manager_recreate_at_resolution("2K"))
+        self.manager_context_menu.add_command(label="Recreate selected at 4K (force)", command=lambda: self._manager_recreate_at_resolution("4K"))
+        self.manager_context_menu.add_command(label="Use game resolution", command=lambda: self._manager_recreate_at_resolution(None))
+        self.manager_context_menu.add_separator()
+        self.manager_material_menu = tk.Menu(self.manager_context_menu, tearoff=False,
+                                             bg="#101a25", fg="#e4edf4",
+                                             activebackground="#17443f", activeforeground="#ffffff")
+        for material in MATERIAL_TYPE_OPTIONS:
+            self.manager_material_menu.add_command(
+                label=material, command=lambda m=material: self._manager_set_material_detail_override(material=m, recreate=False)
+            )
+        self.manager_material_menu.add_separator()
+        self.manager_material_menu.add_command(
+            label="Use game material", command=lambda: self._manager_set_material_detail_override(material="", recreate=False)
+        )
+        self.manager_context_menu.add_cascade(label="Set material type", menu=self.manager_material_menu)
+        self.manager_context_menu.add_command(label="Recreate with dropdown mode", command=lambda: self._manager_recreate_selected(apply_mode=True))
+        self.manager_context_menu.add_separator()
+        self.manager_context_menu.add_command(label="Copy filename", command=self._manager_copy_selected_filenames)
+        self.manager_context_menu.add_command(label="Copy dump path", command=self._manager_copy_selected_dump_paths)
+        self.manager_context_menu.add_command(label="Copy output path", command=self._manager_copy_selected_output_paths)
+        self.manager_context_menu.add_command(label="Copy all details", command=self._manager_copy_selected_details)
+        self.manager_context_menu.add_separator()
+        self.manager_context_menu.add_command(label="Open dump folder", command=self._manager_open_dump_folder)
+        self.manager_context_menu.add_command(label="Open output folder", command=self._manager_open_load_folder)
+        self.manager_context_menu.add_separator()
+        self.manager_context_menu.add_command(label="Add exception", command=self._manager_add_exception)
+        self.manager_context_menu.add_command(label="Remove exception", command=self._manager_remove_exception)
+
+    def _manager_show_context_menu(self, event):
+        lb = getattr(self, "manager_list", None)
+        if lb is None:
+            return "break"
+        try:
+            idx = lb.nearest(event.y)
+            entries = getattr(self, "manager_visible_entries", []) or []
+            valid_clicked_row = 0 <= idx < len(entries) and entries[idx] is not None
+            current_selection = set(int(i) for i in lb.curselection())
+
+            # Preserve an existing multi-selection when the user right-clicks.
+            # Older builds collapsed the selection to the clicked row, so
+            # "Add to Train Unnecessary Rule" used only one texture.
+            if valid_clicked_row:
+                if not current_selection:
+                    lb.selection_set(idx)
+                    lb.activate(idx)
+                    self._manager_on_select()
+                elif idx not in current_selection and len(current_selection) <= 1:
+                    lb.selection_clear(0, "end")
+                    lb.selection_set(idx)
+                    lb.activate(idx)
+                    self._manager_on_select()
+                else:
+                    lb.activate(idx)
+            elif not current_selection:
+                return "break"
+
+            self._manager_context_menu_paths = list(self._manager_selected_paths())
+            if self._manager_context_menu_paths:
+                self.manager_context_menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            try:
+                self.manager_context_menu.grab_release()
+            except Exception:
+                pass
+        return "break"
+
+    def _manager_clipboard_set(self, text, label="Copied"):
+        text = str(text or "")
+        if not text:
+            return
+        try:
+            self.clipboard_clear()
+            self.clipboard_append(text)
+            self.log(f"Texture Manager: {label} copied to clipboard.")
+        except Exception as exc:
+            messagebox.showerror("Clipboard", str(exc))
+
+    def _manager_copy_selected_filenames(self):
+        paths = self._manager_selected_paths()
+        self._manager_clipboard_set("\n".join(Path(p).name for p in paths), "filename(s)")
+
+    def _manager_copy_selected_dump_paths(self):
+        paths = self._manager_selected_paths()
+        self._manager_clipboard_set("\n".join(str(Path(p)) for p in paths), "dump path(s)")
+
+    def _manager_copy_selected_output_paths(self):
+        ctx = self._manager_context(show_errors=True)
+        if not ctx:
+            return
+        cfg, dump_folder, load_folder, _profile_dir = ctx
+        outputs = []
+        for p in self._manager_selected_paths():
+            meta = self.manager_quarantine_metadata.get(str(p))
+            if meta:
+                original_relative = Path(str(meta.get("original_relative") or Path(p).name))
+                source = dump_folder / original_relative
+            else:
+                source = Path(p)
+            try:
+                outputs.append(str(routed_output_path_for_input(source, dump_folder, load_folder, cfg)))
+            except Exception:
+                outputs.append("")
+        self._manager_clipboard_set("\n".join(x for x in outputs if x), "output path(s)")
+
+    def _manager_copy_selected_details(self):
+        ctx = self._manager_context(show_errors=True)
+        if not ctx:
+            return
+        cfg, dump_folder, load_folder, profile_dir = ctx
+        lines = []
+        for p in self._manager_selected_paths():
+            p = Path(p)
+            meta = self.manager_quarantine_metadata.get(str(p))
+            if meta:
+                original_relative = Path(str(meta.get("original_relative") or p.name))
+                source = dump_folder / original_relative
+                category = str(meta.get("category", "quarantined"))
+                reason = str(meta.get("reason", ""))
+            else:
+                source = p
+                category = "active"
+                reason = ""
+            try:
+                out = routed_output_path_for_input(source, dump_folder, load_folder, cfg)
+            except Exception:
+                out = ""
+            lines.append(
+                f"Filename: {p.name}\n"
+                f"Status: {category}\n"
+                f"Dump path: {p}\n"
+                f"Output path: {out}\n"
+                f"Reason: {reason}\n"
+            )
+        self._manager_clipboard_set("\n---\n".join(lines), "texture detail(s)")
 
     def _manager_apply_preset(self, clear=False, quiet=False):
         paths = self._manager_selected_paths()
@@ -13834,7 +17466,185 @@ class V11App(App):
             self._manager_on_select()
         return True
 
-    def _manager_recreate_selected(self, apply_mode=False):
+    def _manager_set_material_detail_override(self, style=None, material=None, recreate=False):
+        """Update material tags/styles on all selected active input textures."""
+        paths = list(getattr(self, "_manager_context_menu_paths", []) or self._manager_selected_paths())
+        if not paths:
+            messagebox.showinfo("Material detail", "Select one or more active input textures first.")
+            return
+        ctx = self._manager_context(show_errors=True)
+        if not ctx:
+            return
+        _cfg, dump_folder, _load_folder, profile_dir = ctx
+        if any(str(path) in self.manager_quarantine_metadata for path in paths):
+            messagebox.showinfo("Material detail", "Restore quarantined textures before changing their detail style.")
+            return
+        overrides = load_texture_material_overrides(profile_dir)
+        for path in paths:
+            key = texture_override_key(path, dump_folder)
+            row = dict(overrides.get(key, {}))
+            if style is not None:
+                if style:
+                    row["style"] = style
+                else:
+                    row.pop("style", None)
+            if material is not None:
+                if material:
+                    row["material"] = material
+                else:
+                    row.pop("material", None)
+            if row:
+                overrides[key] = row
+            else:
+                overrides.pop(key, None)
+        save_texture_material_overrides(profile_dir, overrides)
+        if getattr(self, "worker", None) is not None:
+            self.worker.texture_material_overrides = dict(overrides)
+        self.log(f"Material detail override updated for {len(paths)} texture(s): "
+                 f"style={style if style is not None else 'unchanged'}, "
+                 f"material={material if material is not None else 'unchanged'}")
+        if recreate:
+            # Carry the *just-edited* settings into this re-creation explicitly.
+            # Do not rely on a later worker reload of the profile-scoped JSON.
+            selected_settings = {}
+            for selected_path in paths:
+                chosen_style, chosen_material = effective_material_detail_settings(
+                    selected_path, _cfg, overrides)
+                selected_settings[str(Path(selected_path).resolve())] = {
+                    "style": chosen_style, "material": chosen_material}
+            self._manager_recreate_selected(detail_settings_by_path=selected_settings)
+
+    def _manager_recreate_at_resolution(self, resolution):
+        paths = self._manager_selected_paths()
+        if not paths:
+            messagebox.showinfo("Output resolution", "Select one or more active textures first.")
+            return
+        ctx = self._manager_context(show_errors=True)
+        if not ctx:
+            return
+        cfg, dump_folder, _load_folder, profile_dir = ctx
+        if any(str(p) in self.manager_quarantine_metadata for p in paths):
+            messagebox.showinfo("Output resolution", "Restore quarantined textures first.")
+            return
+        previous = load_texture_resolution_overrides(profile_dir)
+        updated = dict(previous)
+        for path in paths:
+            key = texture_override_key(path, dump_folder)
+            if resolution:
+                updated[key] = resolution
+            else:
+                updated.pop(key, None)
+        save_texture_resolution_overrides(profile_dir, updated)
+        if getattr(self, "worker", None) is not None:
+            self.worker.texture_resolution_overrides = dict(updated)
+        self.log(f"Resolution policy for {len(paths)} texture(s): {resolution or 'game default'}" +
+                 (" (explicit 4096px-long-edge target; source-size gate bypassed)" if resolution == "4K" else ""))
+        # Existing outputs are only discarded after the user's normal Recreate
+        # confirmation. Changes to resolution policy remain saved if cancelled.
+        self._manager_recreate_selected()
+
+    def _manager_run_selected_only(self, paths, cfg, detail_settings_by_path=None):
+        """Start a selected-only background job, without Start Watching.
+
+        Called on the UI thread after the user's Recreate confirmation. The
+        backend is started/checked in the background; only the selected textures
+        are then processed. No full Dump-folder scan and no PC auto-shutdown.
+        """
+        if self.worker_thread is not None and self.worker_thread.is_alive():
+            raise RuntimeError("Another processing worker is already running.")
+        cfg = dict(cfg)
+        cfg["batch_queue_mode"] = False
+        self.validate(cfg)
+        self._manual_stop_requested = False
+        self._current_project_shutdown_armed = False
+        self._current_project_shutdown_triggered = False
+        self.stop_event.clear()
+        self.force_scan_event.clear()
+        self.force_missing_event.clear()
+        self.cfg = dict(cfg)
+        self.stats.update({
+            "processed": 0, "failed": 0, "cache_hits": 0, "comfy_jobs": 0,
+            "queue_len": len(paths), "manager_queue_len": len(paths),
+            "high_queue_len": 0, "low_queue_len": 0,
+            "current_input_path": "", "current_output_path": "",
+            "current_texture_stage": "Starting selected-only recreation",
+            "current_priority_lane": "MANAGER", "status": "SELECTED ONLY",
+        })
+        worker = Worker(self.cfg, self.log_q, self.stop_event,
+                        self.force_scan_event, self.force_missing_event, self.stats)
+        self.worker = worker
+        paths = [Path(p) for p in paths]
+        worker.force_recreate_paths.update(str(p.resolve()) for p in paths)
+        worker.forced_selected_detail_settings = dict(detail_settings_by_path or {})
+        self.log(f"Selected-only overrides: {len(worker.forced_selected_detail_settings)} detail setting(s); "
+                 f"{len(worker.force_recreate_paths)} forced fresh ComfyUI job(s)")
+        profile_name = self.current_profile_name
+
+        def run_job():
+            try:
+                self.ensure_comfy_started_for_watching(self.cfg)
+                if self.stop_event.is_set():
+                    return
+                # A missing backend should yield an actionable failure rather
+                # than the indefinite PAUSED state of a continuously watching job.
+                online = False
+                timeout = 45 if self.cfg.get("auto_start_comfy_when_watching", True) else 3
+                deadline = time.monotonic() + timeout
+                while time.monotonic() < deadline and not self.stop_event.is_set():
+                    status = check_comfy_status(self.cfg.get("comfy_url", "http://127.0.0.1:8188"))
+                    if status.get("online"):
+                        online = True
+                        break
+                    self.stop_event.wait(1.0)
+                if not online:
+                    self.stats["failed"] = len(paths)
+                    self.log("Selected-only ERROR: ComfyUI is offline. Start ComfyUI or enable Auto-start when needed, then recreate the selected textures again.")
+                    return
+                worker.run_selected_only(paths)
+            except Exception as exc:
+                self.stats["failed"] = len(paths)
+                self.log(f"Selected-only startup ERROR: {exc}")
+            finally:
+                self.stats["status"] = "STOPPED"
+                self.stats["current_priority_lane"] = "IDLE"
+                self.stats["queue_len"] = 0
+                self.stats["manager_queue_len"] = 0
+                self._selected_only_job_active = False
+                # Tk updates run on its main thread; never refresh widgets here.
+                try:
+                    def finish_ui():
+                        self._set_profile_switching_enabled(True)
+                        if self.current_profile_name == profile_name:
+                            self._manager_mark_dirty(delay_ms=300)
+                    self.after(0, finish_ui)
+                except Exception:
+                    pass
+
+        self.worker_thread = threading.Thread(
+            target=run_job, daemon=True, name="FaithfulSelectedOnlyRecreate"
+        )
+        self._selected_only_job_active = True
+        self._set_profile_switching_enabled(False)
+        try:
+            self.worker_thread.start()
+        except Exception:
+            self._selected_only_job_active = False
+            self._set_profile_switching_enabled(True)
+            raise
+        self.log(f"Selected-only job started for {len(paths)} texture(s). Start Watching is not required.")
+        return True
+
+    def _manager_recreate_selected(self, apply_mode=False, detail_settings_by_path=None):
+        # Do not delete a second selection's existing outputs while a standalone
+        # selected-only run is still using the shared profile/worker state.
+        if (getattr(self, "_selected_only_job_active", False)
+                and self.worker_thread and self.worker_thread.is_alive()):
+            messagebox.showinfo(
+                "Recreate selected textures",
+                "Selected-only recreation is already running. Wait for its completion "
+                "in Live Logs before starting another selection, or press Stop to cancel."
+            )
+            return False
         paths = self._manager_selected_paths()
         if any(str(p) in self.manager_quarantine_metadata for p in paths):
             messagebox.showinfo("Recreate textures", "Restore quarantined files before using this action.")
@@ -13851,13 +17661,26 @@ class V11App(App):
         if not messagebox.askyesno(
             "Recreate selected textures",
             f"Prepare {len(paths)} selected texture(s) for recreation?\n\n"
-            "Their current outputs and matching hash-cache entries will be removed. Original dump files will remain untouched."
+            "Existing outputs will be retained until fresh results succeed; matching stale hash-cache entries will be cleared. Original dump files remain untouched."
         ):
             return
         ctx = self._manager_context(show_errors=True)
         if not ctx:
             return
         cfg, dump_folder, load_folder, _profile_dir = ctx
+        # Take an explicit, per-file snapshot of the effective Material Recovery
+        # values. The context-menu path supplies its freshest in-memory state;
+        # this fallback also supports the regular Recreate button.
+        saved_detail_overrides = load_texture_material_overrides(_profile_dir)
+        selected_detail_settings = {}
+        for source_path in paths:
+            key = str(Path(source_path).resolve())
+            if isinstance(detail_settings_by_path, dict) and key in detail_settings_by_path:
+                selected_detail_settings[key] = dict(detail_settings_by_path[key])
+            else:
+                detail_style, material_type = effective_material_detail_settings(
+                    source_path, cfg, saved_detail_overrides)
+                selected_detail_settings[key] = {"style": detail_style, "material": material_type}
         processed_log = Path(cfg.get("processed_log") or (DATA_DIR / "processed.txt"))
         if not processed_log.is_absolute():
             processed_log = DATA_DIR / processed_log
@@ -13881,9 +17704,10 @@ class V11App(App):
         for p in paths:
             try:
                 out = routed_output_path_for_input(p, dump_folder, load_folder, cfg)
+                # Keep the working replacement in place until ComfyUI finishes.
+                # process_one() atomically replaces it only on a successful run.
                 if out.exists():
-                    out.unlink()
-                    deleted_outputs += 1
+                    deleted_outputs += 0
                 if self.worker is not None:
                     try:
                         self.worker.unmark_processed(p)
@@ -13929,27 +17753,53 @@ class V11App(App):
             failures.append(str(exc))
         active_worker = bool(self.worker is not None and self.worker_thread and self.worker_thread.is_alive())
         manager_queued = 0
+        selected_only_started = False
         if active_worker:
-            manager_queued = self.worker.enqueue_manager_tasks(paths)
-        self.force_missing_event.set()
-        self.force_scan_event.set()
+            # While watching, manager requests outrank both HIGH and LOW lanes;
+            # the currently executing ComfyUI job is allowed to finish.
+            if self.stop_event.is_set():
+                failures.append("The current worker is stopping. Retry after it stops.")
+            elif (Path(str(self.worker.cfg.get("dump_folder", ""))).resolve() != dump_folder.resolve()):
+                failures.append("Active worker belongs to a different profile. Stop it before recreating here.")
+            else:
+                self.worker.force_recreate_paths.update(str(Path(p).resolve()) for p in paths)
+                self.worker.forced_selected_detail_settings.update(selected_detail_settings)
+                manager_queued = self.worker.enqueue_manager_tasks(paths)
+        elif not getattr(self, "batch_active", False):
+            try:
+                selected_only_started = self._manager_run_selected_only(
+                    paths, cfg, detail_settings_by_path=selected_detail_settings)
+            except Exception as exc:
+                failures.append(f"Could not start selected-only processing: {exc}")
+        else:
+            failures.append("Batch Queue is switching games. Retry when Batch Queue completes or is stopped.")
+
         self.log(
-            f"Recreate requested for {len(paths)} texture(s): {deleted_outputs} output(s) deleted, "
-            f"{cleared_cache} cache file(s) cleared, {manager_queued} queued at MANAGER priority."
+            f"Recreate requested for {len(paths)} texture(s): {deleted_outputs} output(s) deleted "
+            f"(existing output preserved until success), "
+            f"{cleared_cache} cache file(s) cleared; "
+            f"manager queued={manager_queued}, selected-only started={selected_only_started}, failures={len(failures)}."
         )
-        self._manager_refresh_async(force=True)
-        if active_worker:
+        self._manager_mark_dirty(delay_ms=500)
+        if active_worker and manager_queued:
             queue_note = (
-                f"\nManager priority queued: {manager_queued}"
-                "\n\nThe current ComfyUI texture will finish safely. These requests will then run before High and Low priority textures."
+                f"\nQueued {manager_queued} at MANAGER priority."
+                "\nThe current ComfyUI job will finish first; selected textures run next."
+            )
+        elif selected_only_started:
+            queue_note = (
+                "\nSelected-only processing STARTED immediately in the background."
+                "\nNo Start Watching, no backlog scans, no other textures queued."
+                "\nFollow progress in Dashboard / Live Logs."
             )
         else:
-            queue_note = "\n\nStart Watching to process them. They will be detected as missing outputs."
+            queue_note = "\nProcessing did not start: " + "; ".join(failures[-3:])
         messagebox.showinfo(
             "Recreate selected textures",
-            f"Prepared: {len(paths)}\nDeleted outputs: {deleted_outputs}\n"
+            f"Prepared: {len(paths)}\nDeleted outputs: {deleted_outputs} (preserved until success)\n"
             f"Cleared cache files: {cleared_cache}\nFailures: {len(failures)}" + queue_note
         )
+        return selected_only_started or manager_queued > 0
 
     def _manager_add_exception(self):
         paths = self._manager_selected_paths()
@@ -14110,9 +17960,24 @@ class V11App(App):
         if selected and str(selected[0]) in self.manager_quarantine_metadata:
             os.startfile(str(selected[0].parent))
             return
-        buffer_root = profile_dir / "_buffer_quarantine"
+
+        # Prefer the current game/profile Create Rules quarantine. Older builds
+        # used timestamped _buffer_quarantine / _cleanup_quarantine sessions, and
+        # the old button could keep opening those legacy folders even after Create
+        # Rules started using the stable per-game quarantine folder.
+        create_rules_root = create_rules_quarantine_session(profile_dir)
         cleanup_root = profile_dir / "_cleanup_quarantine"
-        target = buffer_root if buffer_root.exists() else cleanup_root
+        buffer_root = profile_dir / "_buffer_quarantine"
+
+        if create_rules_root.exists():
+            target = create_rules_root
+        elif cleanup_root.exists():
+            target = cleanup_root
+        elif buffer_root.exists():
+            target = buffer_root
+        else:
+            target = create_rules_root
+
         target.mkdir(parents=True, exist_ok=True)
         os.startfile(str(target))
 
@@ -14799,12 +18664,12 @@ class V11App(App):
         cfg["prioritize_new_dumps"] = bool(self.priority_var.get())
         cfg["skip_cutscene_buffers"] = bool(self.cutscene_filter_var.get())
         cfg["skip_dynamic_efb_postprocess"] = bool(self.dynamic_efb_filter_var.get())
-        cfg["skip_sparse_alpha_masks"] = bool(self.skip_sparse_alpha_var.get() if hasattr(self, "skip_sparse_alpha_var") else True)
-        cfg["auto_quarantine_sparse_alpha_masks_on_start"] = bool(self.auto_quarantine_sparse_alpha_var.get() if hasattr(self, "auto_quarantine_sparse_alpha_var") else True)
-        cfg["duckstation_duplicate_cleanup_on_start"] = bool(self.duckstation_duplicate_cleanup_var.get() if hasattr(self, "duckstation_duplicate_cleanup_var") else True)
-        cfg["duckstation_live_duplicate_guard"] = bool(self.duckstation_live_duplicate_guard_var.get() if hasattr(self, "duckstation_live_duplicate_guard_var") else True)
-        cfg["auto_quarantine_matching_stp_texpages_on_start"] = bool(cfg.get("duckstation_duplicate_cleanup_on_start", True))
-        cfg["guard_matching_stp_texpages_before_process"] = bool(cfg.get("duckstation_duplicate_cleanup_on_start", True))
+        cfg["skip_sparse_alpha_masks"] = bool(self.skip_sparse_alpha_var.get() if hasattr(self, "skip_sparse_alpha_var") else False)
+        cfg["auto_quarantine_sparse_alpha_masks_on_start"] = bool(self.auto_quarantine_sparse_alpha_var.get() if hasattr(self, "auto_quarantine_sparse_alpha_var") else False)
+        cfg["duckstation_duplicate_cleanup_on_start"] = bool(self.duckstation_duplicate_cleanup_var.get() if hasattr(self, "duckstation_duplicate_cleanup_var") else False)
+        cfg["duckstation_live_duplicate_guard"] = bool(self.duckstation_live_duplicate_guard_var.get() if hasattr(self, "duckstation_live_duplicate_guard_var") else False)
+        cfg["auto_quarantine_matching_stp_texpages_on_start"] = bool(cfg.get("duckstation_duplicate_cleanup_on_start", False))
+        cfg["guard_matching_stp_texpages_before_process"] = bool(cfg.get("duckstation_duplicate_cleanup_on_start", False))
         cfg["delete_skipped_cutscene_buffers"] = bool(self.delete_cutscene_var.get())
         cfg["auto_scan_delete_cutscene_buffers_on_start"] = bool(self.auto_cleanup_cutscene_var.get())
         cfg["auto_quarantine_efb_cutscenes"] = bool(
@@ -14815,12 +18680,27 @@ class V11App(App):
         cfg["enable_comfy_status"] = bool(self.comfy_monitor_var.get())
         cfg["pause_when_comfy_offline"] = bool(self.pause_comfy_var.get())
         cfg["auto_start_comfy_when_watching"] = bool(self.auto_start_comfy_var.get())
+        cfg["close_comfy_on_exit"] = bool(cfg.get("close_comfy_on_exit", True))
         cfg["auto_check_missing_load"] = bool(self.auto_missing_var.get())
+        cfg["apply_create_rules_on_watch"] = bool(self.apply_create_rules_var.get() if hasattr(self, "apply_create_rules_var") else True)
+        cfg["shutdown_pc_when_current_project_finishes"] = bool(self.shutdown_current_project_var.get() if hasattr(self, "shutdown_current_project_var") else False)
+        cfg["auto_delete_comfy_outputs_after_save"] = bool(self.auto_delete_comfy_var.get()) if hasattr(self, "auto_delete_comfy_var") else bool(cfg.get("auto_delete_comfy_outputs_after_save", True))
         cfg["enable_separate_alpha_workflow"] = bool(self.alpha_workflow_var.get())
         cfg["alpha_workflow_invert_output"] = bool(self.alpha_wf_invert_var.get())
         cfg["enable_vram_protection"] = bool(self.vram_var.get())
         cfg["auto_sync_azahar_pack_json"] = bool(self.auto_sync_azahar_pack_var.get())
+        cfg["target_output_resolution"] = self.output_resolution_var.get() if hasattr(self, "output_resolution_var") else "Auto"
+        cfg["detail_recovery_style"] = self.detail_style_var.get() if hasattr(self, "detail_style_var") else "Faithful"
+        cfg["detail_material_type"] = self.detail_material_var.get() if hasattr(self, "detail_material_var") else "Auto"
+        cfg["small_texture_detail_boost"] = bool(self.small_detail_boost_var.get()) if hasattr(self, "small_detail_boost_var") else True
+        cfg["preserve_material_structure"] = bool(self.material_structure_lock_var.get()) if hasattr(self, "material_structure_lock_var") else False
+        cfg["edge_guided_contours"] = bool(self.edge_guided_contours_var.get()) if hasattr(self, "edge_guided_contours_var") else False
+        cfg["min_source_size_for_4k"] = int(self.min_4k_source_var.get()) if hasattr(self, "min_4k_source_var") else 128
+        cfg["tiny_texture_min_side"] = int(self.tiny_min_side_var.get()) if hasattr(self, "tiny_min_side_var") else 16
+        cfg["max_ai_super_resolution_pixels"] = 37748736 if hasattr(self, "sr_budget_var") and self.sr_budget_var.get().startswith("36MP") else 16777216
         cfg["faithfulness_preset"] = normalize_faithfulness_preset(self.faithfulness_preset_var.get() if hasattr(self, "faithfulness_preset_var") else cfg.get("faithfulness_preset", "Clean Heart"))
+        import texture_routing
+        texture_routing.collect(self,cfg)
         cfg["live_texture_preview"] = bool(self.live_preview_var.get()) if hasattr(self, "live_preview_var") else True
         cfg["emulator"] = self.emulator_var.get() or "Generic"
         cfg["max_vram_gb"] = float(cfg.get("max_vram_gb", 10.0))
@@ -14864,6 +18744,11 @@ class V11App(App):
             self.validate(self.cfg)
             self.save_current_profile(quiet=True)
             self.cfg = self.configure_profile_runtime_paths(self.cfg)
+            self._manual_stop_requested = False
+            self._current_project_shutdown_triggered = False
+            self._current_project_shutdown_armed = bool(self.cfg.get("shutdown_pc_when_current_project_finishes", False)) and not bool(self.cfg.get("batch_queue_mode", False))
+            self._current_project_had_work = False
+            self._current_project_idle_since = None
             if self.emulator_var.get() == "Azahar / Citra" and self.cfg.get("auto_sync_azahar_pack_json", True):
                 sync_azahar_pack_json(self.cfg["dump_folder"], self.cfg["load_folder"], self.log)
             save_config(self.cfg)
@@ -14961,6 +18846,8 @@ except Exception as _universal_error:
             _log_file.write(f"Universal feature layer failed: {_universal_error}\n")
     except Exception:
         pass
+
+    raise RuntimeError('The live processing layer failed to initialize; processing is disabled to protect textures') from _universal_error
 
 if __name__ == "__main__":
     V11App().mainloop()

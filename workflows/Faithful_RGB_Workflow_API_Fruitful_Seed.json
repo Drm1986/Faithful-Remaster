@@ -1,0 +1,235 @@
+{
+  "1": {
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": "original_dump.png"
+    },
+    "_meta": {
+      "title": "LoadImage"
+    }
+  },
+  "20": {
+    "class_type": "SeedVR2LoadDiTModel",
+    "inputs": {
+      "model": "seedvr2_ema_3b_fp8_e4m3fn.safetensors",
+      "device": "cuda:0",
+      "offload_device": "cpu",
+      "blocks_to_swap": 24,
+      "swap_io_components": true,
+      "cache_model": false,
+      "attention_mode": "sdpa"
+    },
+    "_meta": {
+      "title": "SeedVR2LoadDiTModel"
+    }
+  },
+  "21": {
+    "class_type": "SeedVR2LoadVAEModel",
+    "inputs": {
+      "model": "ema_vae_fp16.safetensors",
+      "device": "cuda:0",
+      "encode_tiled": true,
+      "decode_tiled": true,
+      "encode_tile_size": 512,
+      "decode_tile_size": 512,
+      "encode_tile_overlap": 128,
+      "decode_tile_overlap": 128,
+      "offload_device": "cpu",
+      "cache_model": false
+    },
+    "_meta": {
+      "title": "SeedVR2LoadVAEModel"
+    }
+  },
+  "40": {
+    "class_type": "GetImageSize",
+    "inputs": {
+      "image": [
+        "1",
+        0
+      ]
+    },
+    "_meta": {
+      "title": "GetImageSize"
+    }
+  },
+  "41": {
+    "class_type": "ComfyMathExpression",
+    "inputs": {
+      "expression": "min(a,b)*4",
+      "values.a": [
+        "40",
+        0
+      ],
+      "values.b": [
+        "40",
+        1
+      ]
+    },
+    "_meta": {
+      "title": "Shortest source edge x4 (automatic)"
+    }
+  },
+  "11": {
+    "class_type": "SeedVR2VideoUpscaler",
+    "inputs": {
+      "image": [
+        "1",
+        0
+      ],
+      "dit": [
+        "20",
+        0
+      ],
+      "vae": [
+        "21",
+        0
+      ],
+      "seed": 42,
+      "resolution": [
+        "41",
+        1
+      ],
+      "max_resolution": 0,
+      "batch_size": 1,
+      "uniform_batch_size": false,
+      "color_correction": "none",
+      "input_noise_scale": 0.0,
+      "latent_noise_scale": 0.0,
+      "temporal_overlap": 0,
+      "prepend_frames": 0,
+      "offload_device": "cpu"
+    },
+    "_meta": {
+      "title": "Fruitful Seed - ZERO noise - automatic 4x"
+    }
+  },
+  "32": {
+    "class_type": "JoinImageWithAlpha",
+    "inputs": {
+      "image": [
+        "11",
+        0
+      ],
+      "alpha": [
+        "121",
+        0
+      ]
+    },
+    "_meta": {
+      "title": "SeedVR2 RGB + existing Separate Alpha workflow"
+    }
+  },
+  "4": {
+    "class_type": "SaveImage",
+    "inputs": {
+      "images": [
+        "32",
+        0
+      ],
+      "filename_prefix": "faithful_fruitful_seed_zero_noise"
+    },
+    "_meta": {
+      "title": "SaveImage"
+    }
+  },
+  "104": {
+    "inputs": {
+      "mask": [
+        "106",
+        0
+      ]
+    },
+    "class_type": "MaskToImage",
+    "_meta": {
+      "title": "MaskToImage"
+    }
+  },
+  "106": {
+    "inputs": {
+      "mask": [
+        "1",
+        1
+      ]
+    },
+    "class_type": "InvertMask",
+    "_meta": {
+      "title": "InvertMask"
+    }
+  },
+  "109": {
+    "inputs": {
+      "upscale_model": [
+        "110",
+        0
+      ],
+      "image": [
+        "104",
+        0
+      ]
+    },
+    "class_type": "ImageUpscaleWithModel",
+    "_meta": {
+      "title": "ImageUpscaleWithModel"
+    }
+  },
+  "110": {
+    "inputs": {
+      "model_name": "4x-UltraSharpV2.safetensors"
+    },
+    "class_type": "UpscaleModelLoader",
+    "_meta": {
+      "title": "UpscaleModelLoader"
+    }
+  },
+  "111": {
+    "inputs": {
+      "channel": "red",
+      "image": [
+        "109",
+        0
+      ]
+    },
+    "class_type": "ImageToMask",
+    "_meta": {
+      "title": "ImageToMask"
+    }
+  },
+  "112": {
+    "inputs": {
+      "mask": [
+        "111",
+        0
+      ]
+    },
+    "class_type": "MaskToImage",
+    "_meta": {
+      "title": "MaskToImage"
+    }
+  },
+  "120": {
+    "class_type": "ImageToMask",
+    "inputs": {
+      "image": [
+        "112",
+        0
+      ],
+      "channel": "red"
+    },
+    "_meta": {
+      "title": "ImageToMask"
+    }
+  },
+  "121": {
+    "class_type": "InvertMask",
+    "inputs": {
+      "mask": [
+        "120",
+        0
+      ]
+    },
+    "_meta": {
+      "title": "InvertMask"
+    }
+  }
+}

@@ -1,0 +1,2512 @@
+{
+  "last_node_id": 47,
+  "last_link_id": 63,
+  "nodes": [
+    {
+      "id": 1,
+      "type": "LoadImage",
+      "title": "PREVIEW ONLY / 1. Original texture dump",
+      "pos": [
+        0,
+        0
+      ],
+      "size": [
+        400,
+        350
+      ],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            2,
+            24
+          ],
+          "slot_index": 0
+        },
+        {
+          "name": "MASK",
+          "type": "MASK",
+          "links": [
+            56
+          ],
+          "slot_index": 1
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "LoadImage"
+      },
+      "widgets_values": [
+        "tex1_128x128_17c03cd6433dfb88_14.png",
+        "image"
+      ]
+    },
+    {
+      "id": 2,
+      "type": "ImageUpscaleWithModel",
+      "title": "PREVIEW ONLY / Upscale Image (using Model)",
+      "pos": [
+        430,
+        1000
+      ],
+      "size": [
+        400,
+        350
+      ],
+      "flags": {},
+      "order": 1,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "upscale_model",
+          "type": "UPSCALE_MODEL",
+          "link": 1
+        },
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "link": 2
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            13,
+            25
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ImageUpscaleWithModel"
+      },
+      "widgets_values": []
+    },
+    {
+      "id": 3,
+      "type": "UpscaleModelLoader",
+      "title": "PREVIEW ONLY / Load Main Upscale Model (UltraSharp)",
+      "pos": [
+        860,
+        1000
+      ],
+      "size": [
+        400,
+        350
+      ],
+      "flags": {},
+      "order": 2,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "UPSCALE_MODEL",
+          "type": "UPSCALE_MODEL",
+          "links": [
+            1
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "UpscaleModelLoader"
+      },
+      "widgets_values": [
+        "4x-UltraSharpV2.safetensors"
+      ]
+    },
+    {
+      "id": 4,
+      "type": "SaveImage",
+      "title": "PREVIEW ONLY / Save Image",
+      "pos": [
+        1300,
+        0
+      ],
+      "size": [
+        400,
+        350
+      ],
+      "flags": {},
+      "order": 3,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "link": 3
+        }
+      ],
+      "outputs": [
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "links": [],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "SaveImage"
+      },
+      "widgets_values": [
+        "Faithful_PREVIEW_ONLY/Strong_Material_Masked_8x"
+      ]
+    },
+    {
+      "id": 5,
+      "type": "VAEEncode",
+      "title": "PREVIEW ONLY / VAE Encode",
+      "pos": [
+        1720,
+        1000
+      ],
+      "size": [
+        400,
+        350
+      ],
+      "flags": {},
+      "order": 4,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "pixels",
+          "type": "IMAGE",
+          "link": 4
+        },
+        {
+          "name": "vae",
+          "type": "VAE",
+          "link": 5
+        }
+      ],
+      "outputs": [
+        {
+          "name": "LATENT",
+          "type": "LATENT",
+          "links": [
+            9
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "VAEEncode"
+      },
+      "widgets_values": []
+    },
+    {
+      "id": 6,
+      "type": "KSampler",
+      "title": "PREVIEW ONLY / KSampler",
+      "pos": [
+        0,
+        1420
+      ],
+      "size": [
+        400,
+        350
+      ],
+      "flags": {},
+      "order": 5,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 6
+        },
+        {
+          "name": "positive",
+          "type": "CONDITIONING",
+          "link": 7
+        },
+        {
+          "name": "negative",
+          "type": "CONDITIONING",
+          "link": 8
+        },
+        {
+          "name": "latent_image",
+          "type": "LATENT",
+          "link": 9
+        }
+      ],
+      "outputs": [
+        {
+          "name": "LATENT",
+          "type": "LATENT",
+          "links": [
+            16
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "KSampler"
+      },
+      "widgets_values": [
+        531012038478315,
+        "fixed",
+        1,
+        4,
+        "euler",
+        "karras",
+        0.08
+      ]
+    },
+    {
+      "id": 7,
+      "type": "ControlNetApplyAdvanced",
+      "title": "PREVIEW ONLY / Apply ControlNet (ACTIVE, Main RGB Upscale Hint)",
+      "pos": [
+        430,
+        1420
+      ],
+      "size": [
+        400,
+        350
+      ],
+      "flags": {},
+      "order": 6,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "positive",
+          "type": "CONDITIONING",
+          "link": 10
+        },
+        {
+          "name": "negative",
+          "type": "CONDITIONING",
+          "link": 11
+        },
+        {
+          "name": "control_net",
+          "type": "CONTROL_NET",
+          "link": 12
+        },
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "link": 13
+        }
+      ],
+      "outputs": [
+        {
+          "name": "positive",
+          "type": "CONDITIONING",
+          "links": [
+            7
+          ],
+          "slot_index": 0
+        },
+        {
+          "name": "negative",
+          "type": "CONDITIONING",
+          "links": [
+            8
+          ],
+          "slot_index": 1
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ControlNetApplyAdvanced"
+      },
+      "widgets_values": [
+        0.85,
+        0,
+        1
+      ]
+    },
+    {
+      "id": 8,
+      "type": "ControlNetLoader",
+      "title": "PREVIEW ONLY / Load ControlNet Model",
+      "pos": [
+        860,
+        1420
+      ],
+      "size": [
+        400,
+        350
+      ],
+      "flags": {},
+      "order": 7,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "CONTROL_NET",
+          "type": "CONTROL_NET",
+          "links": [
+            12
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ControlNetLoader"
+      },
+      "widgets_values": [
+        "controlnet-tile-sdxl-1.0.safetensors"
+      ]
+    },
+    {
+      "id": 9,
+      "type": "CLIPTextEncode",
+      "title": "PREVIEW ONLY / CLIP Text Encode (Prompt)",
+      "pos": [
+        1290,
+        1420
+      ],
+      "size": [
+        400,
+        350
+      ],
+      "flags": {},
+      "order": 8,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "clip",
+          "type": "CLIP",
+          "link": 14
+        }
+      ],
+      "outputs": [
+        {
+          "name": "CONDITIONING",
+          "type": "CONDITIONING",
+          "links": [
+            10
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "CLIPTextEncode"
+      },
+      "widgets_values": [
+        "\"high resolution game texture,\npreserve geometry,\npreserve structure,\npreserve original details\"\n\n"
+      ]
+    },
+    {
+      "id": 10,
+      "type": "CLIPTextEncode",
+      "title": "PREVIEW ONLY / CLIP Text Encode (Prompt)",
+      "pos": [
+        1720,
+        1420
+      ],
+      "size": [
+        400,
+        350
+      ],
+      "flags": {},
+      "order": 9,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "clip",
+          "type": "CLIP",
+          "link": 15
+        }
+      ],
+      "outputs": [
+        {
+          "name": "CONDITIONING",
+          "type": "CONDITIONING",
+          "links": [
+            11
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "CLIPTextEncode"
+      },
+      "widgets_values": [
+        "\"new objects,\nchanged layout,\npainting,\nconcept art,\nblurry\""
+      ]
+    },
+    {
+      "id": 11,
+      "type": "CheckpointLoaderSimple",
+      "title": "PREVIEW ONLY / Load Checkpoint",
+      "pos": [
+        0,
+        1840
+      ],
+      "size": [
+        400,
+        350
+      ],
+      "flags": {},
+      "order": 10,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": [
+            6,
+            33
+          ],
+          "slot_index": 0
+        },
+        {
+          "name": "CLIP",
+          "type": "CLIP",
+          "links": [
+            14,
+            15,
+            34,
+            35
+          ],
+          "slot_index": 1
+        },
+        {
+          "name": "VAE",
+          "type": "VAE",
+          "links": [
+            5,
+            17,
+            41,
+            47
+          ],
+          "slot_index": 2
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "CheckpointLoaderSimple"
+      },
+      "widgets_values": [
+        "dreamshaperXL_lightningDPMSDE.safetensors"
+      ]
+    },
+    {
+      "id": 12,
+      "type": "VAEDecode",
+      "title": "PREVIEW ONLY / VAE Decode",
+      "pos": [
+        430,
+        1840
+      ],
+      "size": [
+        400,
+        350
+      ],
+      "flags": {},
+      "order": 11,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "samples",
+          "type": "LATENT",
+          "link": 16
+        },
+        {
+          "name": "vae",
+          "type": "VAE",
+          "link": 17
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            18
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "VAEDecode"
+      },
+      "widgets_values": []
+    },
+    {
+      "id": 13,
+      "type": "PrimitiveFloat",
+      "title": "PREVIEW ONLY / Float",
+      "pos": [
+        860,
+        1840
+      ],
+      "size": [
+        400,
+        350
+      ],
+      "flags": {},
+      "order": 12,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "FLOAT",
+          "type": "FLOAT",
+          "links": [
+            19
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "PrimitiveFloat"
+      },
+      "widgets_values": [
+        1.1
+      ]
+    },
+    {
+      "id": 14,
+      "type": "PrimitiveFloat",
+      "title": "PREVIEW ONLY / Float",
+      "pos": [
+        1290,
+        1840
+      ],
+      "size": [
+        400,
+        350
+      ],
+      "flags": {},
+      "order": 13,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "FLOAT",
+          "type": "FLOAT",
+          "links": [
+            20
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "PrimitiveFloat"
+      },
+      "widgets_values": [
+        0.12
+      ]
+    },
+    {
+      "id": 15,
+      "type": "PrimitiveFloat",
+      "title": "PREVIEW ONLY / Float",
+      "pos": [
+        1720,
+        1840
+      ],
+      "size": [
+        400,
+        350
+      ],
+      "flags": {},
+      "order": 14,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "FLOAT",
+          "type": "FLOAT",
+          "links": [
+            21
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "PrimitiveFloat"
+      },
+      "widgets_values": [
+        0.025
+      ]
+    },
+    {
+      "id": 16,
+      "type": "GLSLShader",
+      "title": "PREVIEW ONLY / Strong Believer: preserved native detail + bounded refinement",
+      "pos": [
+        0,
+        2260
+      ],
+      "size": [
+        400,
+        350
+      ],
+      "flags": {},
+      "order": 15,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "images.image0",
+          "type": "IMAGE",
+          "link": 18
+        },
+        {
+          "name": "floats.u_float0",
+          "type": "FLOAT",
+          "link": 19
+        },
+        {
+          "name": "floats.u_float1",
+          "type": "FLOAT",
+          "link": 20
+        },
+        {
+          "name": "floats.u_float2",
+          "type": "FLOAT",
+          "link": 21
+        },
+        {
+          "name": "images.image1",
+          "type": "IMAGE",
+          "link": 22
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE0",
+          "type": "IMAGE",
+          "links": [
+            31
+          ],
+          "slot_index": 0
+        },
+        {
+          "name": "IMAGE1",
+          "type": "IMAGE",
+          "links": [],
+          "slot_index": 1
+        },
+        {
+          "name": "IMAGE2",
+          "type": "IMAGE",
+          "links": [],
+          "slot_index": 2
+        },
+        {
+          "name": "IMAGE3",
+          "type": "IMAGE",
+          "links": [],
+          "slot_index": 3
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "GLSLShader"
+      },
+      "widgets_values": [
+        "#version 300 es\nprecision highp float;\nuniform sampler2D u_image0; // SDXL decoded appearance\nuniform sampler2D u_image1; // native Strong Believer hybrid detail\nuniform float u_float0; // bounded local detail gain\nuniform float u_float1; // low-frequency refinement influence\nuniform float u_float2; // maximum tone correction before influence\nin vec2 v_texCoord;\nlayout(location = 0) out vec4 fragColor0;\nfloat lum(vec3 value) { return dot(value,vec3(0.2126,0.7152,0.0722)); }\nvoid main() {\n    vec2 stepUV=1.0/vec2(textureSize(u_image1,0));\n    vec4 native=texture(u_image1,v_texCoord);\n    vec3 nativeBlur=vec3(0.0), refinedBlur=vec3(0.0);\n    vec3 lower=native.rgb, upper=native.rgb;\n    float weights=0.0;\n    for(int y=-1;y<=1;y++) for(int x=-1;x<=1;x++) {\n        float w=(x==0?2.0:1.0)*(y==0?2.0:1.0);\n        vec2 uv=clamp(v_texCoord+vec2(float(x),float(y))*stepUV,stepUV*0.5,vec2(1.0)-stepUV*0.5);\n        vec3 reference=texture(u_image1,uv).rgb;\n        nativeBlur+=reference*w;\n        refinedBlur+=texture(u_image0,uv).rgb*w;\n        lower=min(lower,reference);upper=max(upper,reference);\n        weights+=w;\n    }\n    nativeBlur/=weights;refinedBlur/=weights;\n    // SDXL contributes bounded low-frequency appearance, not replacement edges.\n    vec3 shift=clamp(refinedBlur-nativeBlur,vec3(-u_float2),vec3(u_float2))*u_float1;\n    float detail=lum(native.rgb-nativeBlur)*u_float0;\n    vec3 result=clamp(native.rgb+shift+vec3(detail),lower,upper);\n    // Keep the exact native outer band. No implicit wrap/UV assumptions.\n    vec2 pixel=v_texCoord/stepUV;\n    vec2 dimensions=vec2(textureSize(u_image1,0));\n    if(pixel.x<1.0||pixel.y<1.0||pixel.x>dimensions.x-1.0||pixel.y>dimensions.y-1.0)\n        result=native.rgb;\n    fragColor0=vec4(clamp(result,0.0,1.0),native.a);\n}\n",
+        "from_input"
+      ]
+    },
+    {
+      "id": 17,
+      "type": "UpscaleModelLoader",
+      "title": "PREVIEW ONLY / Load Cleanup Upscale Model (RealESRGAN)",
+      "pos": [
+        430,
+        2260
+      ],
+      "size": [
+        400,
+        350
+      ],
+      "flags": {},
+      "order": 16,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "UPSCALE_MODEL",
+          "type": "UPSCALE_MODEL",
+          "links": [
+            23
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "UpscaleModelLoader"
+      },
+      "widgets_values": [
+        "RealESRGAN_x4plus.safetensors"
+      ]
+    },
+    {
+      "id": 18,
+      "type": "ImageUpscaleWithModel",
+      "title": "PREVIEW ONLY / RealESRGAN Cleanup Donor",
+      "pos": [
+        860,
+        2260
+      ],
+      "size": [
+        400,
+        350
+      ],
+      "flags": {},
+      "order": 17,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "upscale_model",
+          "type": "UPSCALE_MODEL",
+          "link": 23
+        },
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "link": 24
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            26
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ImageUpscaleWithModel"
+      },
+      "widgets_values": []
+    },
+    {
+      "id": 19,
+      "type": "PrimitiveFloat",
+      "title": "PREVIEW ONLY / Cleanup Amount",
+      "pos": [
+        1290,
+        2260
+      ],
+      "size": [
+        400,
+        350
+      ],
+      "flags": {},
+      "order": 18,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "FLOAT",
+          "type": "FLOAT",
+          "links": [
+            27
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "PrimitiveFloat"
+      },
+      "widgets_values": [
+        0.22
+      ]
+    },
+    {
+      "id": 20,
+      "type": "PrimitiveFloat",
+      "title": "PREVIEW ONLY / Detail Preservation Threshold",
+      "pos": [
+        1720,
+        2260
+      ],
+      "size": [
+        400,
+        350
+      ],
+      "flags": {},
+      "order": 19,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "FLOAT",
+          "type": "FLOAT",
+          "links": [
+            28
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "PrimitiveFloat"
+      },
+      "widgets_values": [
+        0.01
+      ]
+    },
+    {
+      "id": 21,
+      "type": "PrimitiveFloat",
+      "title": "PREVIEW ONLY / Shadow Cleanup Strength",
+      "pos": [
+        0,
+        2680
+      ],
+      "size": [
+        400,
+        350
+      ],
+      "flags": {},
+      "order": 20,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "FLOAT",
+          "type": "FLOAT",
+          "links": [
+            29
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "PrimitiveFloat"
+      },
+      "widgets_values": [
+        0.55
+      ]
+    },
+    {
+      "id": 22,
+      "type": "PrimitiveFloat",
+      "title": "PREVIEW ONLY / Dark Area Cleanup",
+      "pos": [
+        430,
+        2680
+      ],
+      "size": [
+        400,
+        350
+      ],
+      "flags": {},
+      "order": 21,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "FLOAT",
+          "type": "FLOAT",
+          "links": [
+            30
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "PrimitiveFloat"
+      },
+      "widgets_values": [
+        0.45
+      ]
+    },
+    {
+      "id": 23,
+      "type": "GLSLShader",
+      "title": "PREVIEW ONLY / Strong Believer Merge (4% Calmer)",
+      "pos": [
+        860,
+        2680
+      ],
+      "size": [
+        400,
+        350
+      ],
+      "flags": {},
+      "order": 22,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "images.image0",
+          "type": "IMAGE",
+          "link": 25
+        },
+        {
+          "name": "images.image1",
+          "type": "IMAGE",
+          "link": 26
+        },
+        {
+          "name": "floats.u_float0",
+          "type": "FLOAT",
+          "link": 27
+        },
+        {
+          "name": "floats.u_float1",
+          "type": "FLOAT",
+          "link": 28
+        },
+        {
+          "name": "floats.u_float2",
+          "type": "FLOAT",
+          "link": 29
+        },
+        {
+          "name": "floats.u_float3",
+          "type": "FLOAT",
+          "link": 30
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE0",
+          "type": "IMAGE",
+          "links": [
+            4,
+            22
+          ],
+          "slot_index": 0
+        },
+        {
+          "name": "IMAGE1",
+          "type": "IMAGE",
+          "links": [],
+          "slot_index": 1
+        },
+        {
+          "name": "IMAGE2",
+          "type": "IMAGE",
+          "links": [],
+          "slot_index": 2
+        },
+        {
+          "name": "IMAGE3",
+          "type": "IMAGE",
+          "links": [],
+          "slot_index": 3
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "GLSLShader"
+      },
+      "widgets_values": [
+        "#version 300 es\nprecision highp float;\n\nuniform sampler2D u_image0; // UltraSharp faithful base\nuniform sampler2D u_image1; // RealESRGAN cleanup donor\nuniform float u_float0;     // cleanup amount, default 0.22\nuniform float u_float1;     // detail preservation threshold, default 0.010\nuniform float u_float2;     // shadow cleanup strength, default 0.55\nuniform float u_float3;     // dark-area cleanup, default 0.45\n\nin vec2 v_texCoord;\nlayout(location = 0) out vec4 fragColor0;\n\nfloat lum(vec3 c) {\n    return dot(c, vec3(0.2126, 0.7152, 0.0722));\n}\n\nvec4 blur3x3(sampler2D tex, vec2 uv, vec2 texel) {\n    vec4 b = vec4(0.0);\n    b += texture(tex, uv + texel * vec2(-1.0,-1.0));\n    b += texture(tex, uv + texel * vec2( 0.0,-1.0)) * 2.0;\n    b += texture(tex, uv + texel * vec2( 1.0,-1.0));\n    b += texture(tex, uv + texel * vec2(-1.0, 0.0)) * 2.0;\n    b += texture(tex, uv) * 4.0;\n    b += texture(tex, uv + texel * vec2( 1.0, 0.0)) * 2.0;\n    b += texture(tex, uv + texel * vec2(-1.0, 1.0));\n    b += texture(tex, uv + texel * vec2( 0.0, 1.0)) * 2.0;\n    b += texture(tex, uv + texel * vec2( 1.0, 1.0));\n    return b / 16.0;\n}\n\nvoid main() {\n    vec2 texel = 1.0 / vec2(textureSize(u_image0, 0));\n    vec4 faithful = texture(u_image0, v_texCoord);\n    vec4 clean = texture(u_image1, v_texCoord);\n    vec4 faithfulBlur = blur3x3(u_image0, v_texCoord, texel);\n\n    vec3 detail = faithful.rgb - faithfulBlur.rgb;\n    float detailEnergy = max(max(abs(detail.r), abs(detail.g)), abs(detail.b));\n    float preserveDetail = smoothstep(u_float1, u_float1 * 4.0, detailEnergy);\n\n    float faithfulLuma = lum(faithful.rgb);\n    float cleanLuma = lum(clean.rgb);\n    float suspiciousDarkness = max(cleanLuma - faithfulLuma, 0.0);\n    float shadowMask = smoothstep(0.02, 0.14, suspiciousDarkness) * u_float2;\n    float darkMask = (1.0 - smoothstep(0.08, 0.38, faithfulLuma)) * u_float3;\n\n    float flatCleanup = (1.0 - preserveDetail) * u_float0;\n    float cleanupMask = clamp(max(flatCleanup, max(shadowMask, darkMask * (1.0 - preserveDetail))), 0.0, 0.85);\n\n    vec3 result = mix(faithful.rgb, clean.rgb, cleanupMask);\n    // Strong Believer Calm 4%: retain stronger micro-detail while keeping a small cleanup blend.\n    result = mix(result, clean.rgb, 0.04);\n    fragColor0 = vec4(clamp(result, 0.0, 1.0), faithful.a);\n}\n",
+        "from_input"
+      ]
+    },
+    {
+      "id": 24,
+      "type": "ImageScaleBy",
+      "title": "PREVIEW ONLY / ImageScaleBy",
+      "pos": [
+        1290,
+        2680
+      ],
+      "size": [
+        400,
+        350
+      ],
+      "flags": {},
+      "order": 23,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "link": 31
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            32,
+            53,
+            63
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ImageScaleBy"
+      },
+      "widgets_values": [
+        "lanczos",
+        2.0
+      ]
+    },
+    {
+      "id": 25,
+      "type": "SplitImageWithAlpha",
+      "title": "PREVIEW ONLY / SplitImageWithAlpha",
+      "pos": [
+        1720,
+        2680
+      ],
+      "size": [
+        400,
+        350
+      ],
+      "flags": {},
+      "order": 24,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "link": 32
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            39,
+            40,
+            48
+          ],
+          "slot_index": 0
+        },
+        {
+          "name": "MASK",
+          "type": "MASK",
+          "links": [],
+          "slot_index": 1
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "SplitImageWithAlpha"
+      },
+      "widgets_values": []
+    },
+    {
+      "id": 26,
+      "type": "TiledDiffusion",
+      "title": "PREVIEW ONLY / TiledDiffusion",
+      "pos": [
+        0,
+        3100
+      ],
+      "size": [
+        400,
+        350
+      ],
+      "flags": {},
+      "order": 25,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 33
+        }
+      ],
+      "outputs": [
+        {
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": [
+            42
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "TiledDiffusion"
+      },
+      "widgets_values": [
+        "Mixture of Diffusers",
+        512,
+        512,
+        64,
+        1
+      ]
+    },
+    {
+      "id": 27,
+      "type": "CLIPTextEncode",
+      "title": "PREVIEW ONLY / CLIPTextEncode",
+      "pos": [
+        430,
+        3100
+      ],
+      "size": [
+        400,
+        350
+      ],
+      "flags": {},
+      "order": 26,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "clip",
+          "type": "CLIP",
+          "link": 34
+        }
+      ],
+      "outputs": [
+        {
+          "name": "CONDITIONING",
+          "type": "CONDITIONING",
+          "links": [
+            36
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "CLIPTextEncode"
+      },
+      "widgets_values": [
+        "game material texture, preserve original material, original colors and pattern layout, subtle surface detail, flat diffuse lighting"
+      ]
+    },
+    {
+      "id": 28,
+      "type": "CLIPTextEncode",
+      "title": "PREVIEW ONLY / CLIPTextEncode",
+      "pos": [
+        860,
+        3100
+      ],
+      "size": [
+        400,
+        350
+      ],
+      "flags": {},
+      "order": 27,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "clip",
+          "type": "CLIP",
+          "link": 35
+        }
+      ],
+      "outputs": [
+        {
+          "name": "CONDITIONING",
+          "type": "CONDITIONING",
+          "links": [
+            37
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "CLIPTextEncode"
+      },
+      "widgets_values": [
+        "new objects, changed pattern, text, gloss, specular highlights, shadows, seams, blurry, oversharpened"
+      ]
+    },
+    {
+      "id": 29,
+      "type": "ControlNetLoader",
+      "title": "PREVIEW ONLY / ControlNetLoader",
+      "pos": [
+        1290,
+        3100
+      ],
+      "size": [
+        400,
+        350
+      ],
+      "flags": {},
+      "order": 28,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "CONTROL_NET",
+          "type": "CONTROL_NET",
+          "links": [
+            38
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ControlNetLoader"
+      },
+      "widgets_values": [
+        "xinsir_tile_sdxl.safetensors"
+      ]
+    },
+    {
+      "id": 30,
+      "type": "ControlNetApplyAdvanced",
+      "title": "PREVIEW ONLY / ControlNetApplyAdvanced",
+      "pos": [
+        1720,
+        3100
+      ],
+      "size": [
+        400,
+        350
+      ],
+      "flags": {},
+      "order": 29,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "positive",
+          "type": "CONDITIONING",
+          "link": 36
+        },
+        {
+          "name": "negative",
+          "type": "CONDITIONING",
+          "link": 37
+        },
+        {
+          "name": "control_net",
+          "type": "CONTROL_NET",
+          "link": 38
+        },
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "link": 39
+        }
+      ],
+      "outputs": [
+        {
+          "name": "positive",
+          "type": "CONDITIONING",
+          "links": [
+            43
+          ],
+          "slot_index": 0
+        },
+        {
+          "name": "negative",
+          "type": "CONDITIONING",
+          "links": [
+            44
+          ],
+          "slot_index": 1
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ControlNetApplyAdvanced"
+      },
+      "widgets_values": [
+        1.0,
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "id": 31,
+      "type": "VAEEncodeTiled",
+      "title": "PREVIEW ONLY / VAEEncodeTiled",
+      "pos": [
+        0,
+        3520
+      ],
+      "size": [
+        400,
+        350
+      ],
+      "flags": {},
+      "order": 30,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "pixels",
+          "type": "IMAGE",
+          "link": 40
+        },
+        {
+          "name": "vae",
+          "type": "VAE",
+          "link": 41
+        }
+      ],
+      "outputs": [
+        {
+          "name": "LATENT",
+          "type": "LATENT",
+          "links": [
+            45
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "VAEEncodeTiled"
+      },
+      "widgets_values": [
+        512,
+        64,
+        64,
+        8
+      ]
+    },
+    {
+      "id": 32,
+      "type": "KSampler",
+      "title": "PREVIEW ONLY / KSampler",
+      "pos": [
+        430,
+        3520
+      ],
+      "size": [
+        400,
+        350
+      ],
+      "flags": {},
+      "order": 31,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 42
+        },
+        {
+          "name": "positive",
+          "type": "CONDITIONING",
+          "link": 43
+        },
+        {
+          "name": "negative",
+          "type": "CONDITIONING",
+          "link": 44
+        },
+        {
+          "name": "latent_image",
+          "type": "LATENT",
+          "link": 45
+        }
+      ],
+      "outputs": [
+        {
+          "name": "LATENT",
+          "type": "LATENT",
+          "links": [
+            46
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "KSampler"
+      },
+      "widgets_values": [
+        531012038478315,
+        "fixed",
+        8,
+        2.0,
+        "dpmpp_sde",
+        "karras",
+        0.2
+      ]
+    },
+    {
+      "id": 33,
+      "type": "VAEDecodeTiled",
+      "title": "PREVIEW ONLY / VAEDecodeTiled",
+      "pos": [
+        860,
+        3520
+      ],
+      "size": [
+        400,
+        350
+      ],
+      "flags": {},
+      "order": 32,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "samples",
+          "type": "LATENT",
+          "link": 46
+        },
+        {
+          "name": "vae",
+          "type": "VAE",
+          "link": 47
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            49
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "VAEDecodeTiled"
+      },
+      "widgets_values": [
+        512,
+        64,
+        64,
+        8
+      ]
+    },
+    {
+      "id": 34,
+      "type": "ImageBlend",
+      "title": "PREVIEW ONLY / Material influence (inside painted area only)",
+      "pos": [
+        1290,
+        3520
+      ],
+      "size": [
+        400,
+        350
+      ],
+      "flags": {},
+      "order": 33,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "image1",
+          "type": "IMAGE",
+          "link": 48
+        },
+        {
+          "name": "image2",
+          "type": "IMAGE",
+          "link": 49
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            54
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ImageBlend"
+      },
+      "widgets_values": [
+        0.5,
+        "normal"
+      ]
+    },
+    {
+      "id": 35,
+      "type": "LoadImage",
+      "title": "PREVIEW ONLY / 2. Load SAME source; right-click > Open in MaskEditor; paint ONLY material",
+      "pos": [
+        0,
+        430
+      ],
+      "size": [
+        400,
+        350
+      ],
+      "flags": {},
+      "order": 34,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [],
+          "slot_index": 0
+        },
+        {
+          "name": "MASK",
+          "type": "MASK",
+          "links": [
+            50
+          ],
+          "slot_index": 1
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "LoadImage"
+      },
+      "widgets_values": [
+        "original_dump.png",
+        "image"
+      ]
+    },
+    {
+      "id": 36,
+      "type": "MaskToImage",
+      "title": "PREVIEW ONLY / MaskToImage",
+      "pos": [
+        0,
+        3940
+      ],
+      "size": [
+        400,
+        350
+      ],
+      "flags": {},
+      "order": 35,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "mask",
+          "type": "MASK",
+          "link": 50
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            51
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "MaskToImage"
+      },
+      "widgets_values": []
+    },
+    {
+      "id": 37,
+      "type": "ImageScaleBy",
+      "title": "PREVIEW ONLY / ImageScaleBy",
+      "pos": [
+        430,
+        3940
+      ],
+      "size": [
+        400,
+        350
+      ],
+      "flags": {},
+      "order": 36,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "link": 51
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            52
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ImageScaleBy"
+      },
+      "widgets_values": [
+        "nearest-exact",
+        8.0
+      ]
+    },
+    {
+      "id": 38,
+      "type": "ImageToMask",
+      "title": "PREVIEW ONLY / ImageToMask",
+      "pos": [
+        860,
+        3940
+      ],
+      "size": [
+        400,
+        350
+      ],
+      "flags": {},
+      "order": 37,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "link": 52
+        }
+      ],
+      "outputs": [
+        {
+          "name": "MASK",
+          "type": "MASK",
+          "links": [
+            55
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ImageToMask"
+      },
+      "widgets_values": [
+        "red"
+      ]
+    },
+    {
+      "id": 39,
+      "type": "ImageCompositeMasked",
+      "title": "PREVIEW ONLY / Protected outside paint: Strong baseline",
+      "pos": [
+        1290,
+        3940
+      ],
+      "size": [
+        400,
+        350
+      ],
+      "flags": {},
+      "order": 38,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "destination",
+          "type": "IMAGE",
+          "link": 53
+        },
+        {
+          "name": "source",
+          "type": "IMAGE",
+          "link": 54
+        },
+        {
+          "name": "mask",
+          "type": "MASK",
+          "link": 55
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            61
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ImageCompositeMasked"
+      },
+      "widgets_values": [
+        0,
+        0,
+        false
+      ]
+    },
+    {
+      "id": 40,
+      "type": "InvertMask",
+      "title": "PREVIEW ONLY / InvertMask",
+      "pos": [
+        1720,
+        3940
+      ],
+      "size": [
+        400,
+        350
+      ],
+      "flags": {},
+      "order": 39,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "mask",
+          "type": "MASK",
+          "link": 56
+        }
+      ],
+      "outputs": [
+        {
+          "name": "MASK",
+          "type": "MASK",
+          "links": [
+            57
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "InvertMask"
+      },
+      "widgets_values": []
+    },
+    {
+      "id": 41,
+      "type": "MaskToImage",
+      "title": "PREVIEW ONLY / MaskToImage",
+      "pos": [
+        0,
+        4360
+      ],
+      "size": [
+        400,
+        350
+      ],
+      "flags": {},
+      "order": 40,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "mask",
+          "type": "MASK",
+          "link": 57
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            58
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "MaskToImage"
+      },
+      "widgets_values": []
+    },
+    {
+      "id": 42,
+      "type": "ImageScaleBy",
+      "title": "PREVIEW ONLY / ImageScaleBy",
+      "pos": [
+        430,
+        4360
+      ],
+      "size": [
+        400,
+        350
+      ],
+      "flags": {},
+      "order": 41,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "link": 58
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            59
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ImageScaleBy"
+      },
+      "widgets_values": [
+        "bilinear",
+        8.0
+      ]
+    },
+    {
+      "id": 43,
+      "type": "ImageToMask",
+      "title": "PREVIEW ONLY / ImageToMask",
+      "pos": [
+        860,
+        4360
+      ],
+      "size": [
+        400,
+        350
+      ],
+      "flags": {},
+      "order": 42,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "link": 59
+        }
+      ],
+      "outputs": [
+        {
+          "name": "MASK",
+          "type": "MASK",
+          "links": [
+            60
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ImageToMask"
+      },
+      "widgets_values": [
+        "red"
+      ]
+    },
+    {
+      "id": 44,
+      "type": "InvertMask",
+      "title": "PREVIEW ONLY / InvertMask",
+      "pos": [
+        1290,
+        4360
+      ],
+      "size": [
+        400,
+        350
+      ],
+      "flags": {},
+      "order": 43,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "mask",
+          "type": "MASK",
+          "link": 60
+        }
+      ],
+      "outputs": [
+        {
+          "name": "MASK",
+          "type": "MASK",
+          "links": [
+            62
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "InvertMask"
+      },
+      "widgets_values": []
+    },
+    {
+      "id": 45,
+      "type": "JoinImageWithAlpha",
+      "title": "PREVIEW ONLY / JoinImageWithAlpha",
+      "pos": [
+        1720,
+        4360
+      ],
+      "size": [
+        400,
+        350
+      ],
+      "flags": {},
+      "order": 44,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "link": 61
+        },
+        {
+          "name": "alpha",
+          "type": "MASK",
+          "link": 62
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            3
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "JoinImageWithAlpha"
+      },
+      "widgets_values": []
+    },
+    {
+      "id": 46,
+      "type": "PreviewImage",
+      "title": "PREVIEW ONLY / Baseline at SAME target size",
+      "pos": [
+        870,
+        430
+      ],
+      "size": [
+        400,
+        350
+      ],
+      "flags": {},
+      "order": 45,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "link": 63
+        }
+      ],
+      "outputs": [
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "links": [],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "PreviewImage"
+      },
+      "widgets_values": []
+    },
+    {
+      "id": 47,
+      "type": "Note",
+      "pos": [
+        440,
+        0
+      ],
+      "size": [
+        800,
+        310
+      ],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "properties": {},
+      "widgets_values": [
+        "PREVIEW ONLY \u2014 Strong Material\nOPAQUE materials/atlases only. Load the original in BOTH image nodes.\nOn image 2: right-click > Open in MaskEditor. Paint only fabric/stone/wood; leave faces, text, jewelry and atlas boundaries unpainted. Save the mask, then Run.\nNo paint = baseline unchanged. Outside the painted area remains baseline.\n8x baseline = Strong 4x + Lanczos 2x. Material detail is synthesized, not recovered ground truth.\nKeep results out of emulator Load folders until reviewed."
+      ]
+    }
+  ],
+  "links": [
+    [
+      1,
+      3,
+      0,
+      2,
+      0,
+      "UPSCALE_MODEL"
+    ],
+    [
+      2,
+      1,
+      0,
+      2,
+      1,
+      "IMAGE"
+    ],
+    [
+      3,
+      45,
+      0,
+      4,
+      0,
+      "IMAGE"
+    ],
+    [
+      4,
+      23,
+      0,
+      5,
+      0,
+      "IMAGE"
+    ],
+    [
+      5,
+      11,
+      2,
+      5,
+      1,
+      "VAE"
+    ],
+    [
+      6,
+      11,
+      0,
+      6,
+      0,
+      "MODEL"
+    ],
+    [
+      7,
+      7,
+      0,
+      6,
+      1,
+      "CONDITIONING"
+    ],
+    [
+      8,
+      7,
+      1,
+      6,
+      2,
+      "CONDITIONING"
+    ],
+    [
+      9,
+      5,
+      0,
+      6,
+      3,
+      "LATENT"
+    ],
+    [
+      10,
+      9,
+      0,
+      7,
+      0,
+      "CONDITIONING"
+    ],
+    [
+      11,
+      10,
+      0,
+      7,
+      1,
+      "CONDITIONING"
+    ],
+    [
+      12,
+      8,
+      0,
+      7,
+      2,
+      "CONTROL_NET"
+    ],
+    [
+      13,
+      2,
+      0,
+      7,
+      3,
+      "IMAGE"
+    ],
+    [
+      14,
+      11,
+      1,
+      9,
+      0,
+      "CLIP"
+    ],
+    [
+      15,
+      11,
+      1,
+      10,
+      0,
+      "CLIP"
+    ],
+    [
+      16,
+      6,
+      0,
+      12,
+      0,
+      "LATENT"
+    ],
+    [
+      17,
+      11,
+      2,
+      12,
+      1,
+      "VAE"
+    ],
+    [
+      18,
+      12,
+      0,
+      16,
+      0,
+      "IMAGE"
+    ],
+    [
+      19,
+      13,
+      0,
+      16,
+      1,
+      "FLOAT"
+    ],
+    [
+      20,
+      14,
+      0,
+      16,
+      2,
+      "FLOAT"
+    ],
+    [
+      21,
+      15,
+      0,
+      16,
+      3,
+      "FLOAT"
+    ],
+    [
+      22,
+      23,
+      0,
+      16,
+      4,
+      "IMAGE"
+    ],
+    [
+      23,
+      17,
+      0,
+      18,
+      0,
+      "UPSCALE_MODEL"
+    ],
+    [
+      24,
+      1,
+      0,
+      18,
+      1,
+      "IMAGE"
+    ],
+    [
+      25,
+      2,
+      0,
+      23,
+      0,
+      "IMAGE"
+    ],
+    [
+      26,
+      18,
+      0,
+      23,
+      1,
+      "IMAGE"
+    ],
+    [
+      27,
+      19,
+      0,
+      23,
+      2,
+      "FLOAT"
+    ],
+    [
+      28,
+      20,
+      0,
+      23,
+      3,
+      "FLOAT"
+    ],
+    [
+      29,
+      21,
+      0,
+      23,
+      4,
+      "FLOAT"
+    ],
+    [
+      30,
+      22,
+      0,
+      23,
+      5,
+      "FLOAT"
+    ],
+    [
+      31,
+      16,
+      0,
+      24,
+      0,
+      "IMAGE"
+    ],
+    [
+      32,
+      24,
+      0,
+      25,
+      0,
+      "IMAGE"
+    ],
+    [
+      33,
+      11,
+      0,
+      26,
+      0,
+      "MODEL"
+    ],
+    [
+      34,
+      11,
+      1,
+      27,
+      0,
+      "CLIP"
+    ],
+    [
+      35,
+      11,
+      1,
+      28,
+      0,
+      "CLIP"
+    ],
+    [
+      36,
+      27,
+      0,
+      30,
+      0,
+      "CONDITIONING"
+    ],
+    [
+      37,
+      28,
+      0,
+      30,
+      1,
+      "CONDITIONING"
+    ],
+    [
+      38,
+      29,
+      0,
+      30,
+      2,
+      "CONTROL_NET"
+    ],
+    [
+      39,
+      25,
+      0,
+      30,
+      3,
+      "IMAGE"
+    ],
+    [
+      40,
+      25,
+      0,
+      31,
+      0,
+      "IMAGE"
+    ],
+    [
+      41,
+      11,
+      2,
+      31,
+      1,
+      "VAE"
+    ],
+    [
+      42,
+      26,
+      0,
+      32,
+      0,
+      "MODEL"
+    ],
+    [
+      43,
+      30,
+      0,
+      32,
+      1,
+      "CONDITIONING"
+    ],
+    [
+      44,
+      30,
+      1,
+      32,
+      2,
+      "CONDITIONING"
+    ],
+    [
+      45,
+      31,
+      0,
+      32,
+      3,
+      "LATENT"
+    ],
+    [
+      46,
+      32,
+      0,
+      33,
+      0,
+      "LATENT"
+    ],
+    [
+      47,
+      11,
+      2,
+      33,
+      1,
+      "VAE"
+    ],
+    [
+      48,
+      25,
+      0,
+      34,
+      0,
+      "IMAGE"
+    ],
+    [
+      49,
+      33,
+      0,
+      34,
+      1,
+      "IMAGE"
+    ],
+    [
+      50,
+      35,
+      1,
+      36,
+      0,
+      "MASK"
+    ],
+    [
+      51,
+      36,
+      0,
+      37,
+      0,
+      "IMAGE"
+    ],
+    [
+      52,
+      37,
+      0,
+      38,
+      0,
+      "IMAGE"
+    ],
+    [
+      53,
+      24,
+      0,
+      39,
+      0,
+      "IMAGE"
+    ],
+    [
+      54,
+      34,
+      0,
+      39,
+      1,
+      "IMAGE"
+    ],
+    [
+      55,
+      38,
+      0,
+      39,
+      2,
+      "MASK"
+    ],
+    [
+      56,
+      1,
+      1,
+      40,
+      0,
+      "MASK"
+    ],
+    [
+      57,
+      40,
+      0,
+      41,
+      0,
+      "MASK"
+    ],
+    [
+      58,
+      41,
+      0,
+      42,
+      0,
+      "IMAGE"
+    ],
+    [
+      59,
+      42,
+      0,
+      43,
+      0,
+      "IMAGE"
+    ],
+    [
+      60,
+      43,
+      0,
+      44,
+      0,
+      "MASK"
+    ],
+    [
+      61,
+      39,
+      0,
+      45,
+      0,
+      "IMAGE"
+    ],
+    [
+      62,
+      44,
+      0,
+      45,
+      1,
+      "MASK"
+    ],
+    [
+      63,
+      24,
+      0,
+      46,
+      0,
+      "IMAGE"
+    ]
+  ],
+  "groups": [],
+  "config": {},
+  "extra": {},
+  "version": 0.4
+}

@@ -1,0 +1,217 @@
+{
+  "1": {
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": "original_dump.png"
+    }
+  },
+  "2": {
+    "class_type": "UpscaleModelLoader",
+    "inputs": {
+      "model_name": "4x-PBRify_UpscalerV4.safetensors"
+    }
+  },
+  "3": {
+    "class_type": "ImageUpscaleWithModel",
+    "inputs": {
+      "upscale_model": [
+        "2",
+        0
+      ],
+      "image": [
+        "1",
+        0
+      ]
+    }
+  },
+  "4": {
+    "class_type": "SaveImage",
+    "inputs": {
+      "images": [
+        "10",
+        0
+      ],
+      "filename_prefix": "Faithful_PREVIEW_ONLY/supir_8x"
+    }
+  },
+  "5": {
+    "class_type": "InvertMask",
+    "inputs": {
+      "mask": [
+        "1",
+        1
+      ]
+    }
+  },
+  "6": {
+    "class_type": "MaskToImage",
+    "inputs": {
+      "mask": [
+        "5",
+        0
+      ]
+    }
+  },
+  "7": {
+    "class_type": "ImageScaleBy",
+    "inputs": {
+      "image": [
+        "6",
+        0
+      ],
+      "upscale_method": "bilinear",
+      "scale_by": 8.0
+    }
+  },
+  "8": {
+    "class_type": "ImageToMask",
+    "inputs": {
+      "image": [
+        "7",
+        0
+      ],
+      "channel": "red"
+    }
+  },
+  "9": {
+    "class_type": "InvertMask",
+    "inputs": {
+      "mask": [
+        "8",
+        0
+      ]
+    }
+  },
+  "10": {
+    "class_type": "JoinImageWithAlpha",
+    "inputs": {
+      "image": [
+        "18",
+        0
+      ],
+      "alpha": [
+        "9",
+        0
+      ]
+    }
+  },
+  "11": {
+    "class_type": "ImageScaleBy",
+    "inputs": {
+      "image": [
+        "3",
+        0
+      ],
+      "upscale_method": "lanczos",
+      "scale_by": 2.0
+    }
+  },
+  "13": {
+    "class_type": "SUPIR_model_loader",
+    "inputs": {
+      "sdxl_model": "dreamshaperXL_lightningDPMSDE.safetensors",
+      "supir_model": "SUPIR-v0F_fp16.safetensors",
+      "fp8_unet": false,
+      "diffusion_dtype": "bf16"
+    }
+  },
+  "14": {
+    "class_type": "SUPIR_first_stage",
+    "inputs": {
+      "SUPIR_VAE": [
+        "13",
+        1
+      ],
+      "image": [
+        "11",
+        0
+      ],
+      "use_tiled_vae": true,
+      "encoder_tile_size": 512,
+      "decoder_tile_size": 512,
+      "encoder_dtype": "fp32"
+    }
+  },
+  "15": {
+    "class_type": "SUPIR_encode",
+    "inputs": {
+      "SUPIR_VAE": [
+        "14",
+        0
+      ],
+      "image": [
+        "14",
+        1
+      ],
+      "use_tiled_vae": true,
+      "encoder_tile_size": 512,
+      "encoder_dtype": "fp32"
+    }
+  },
+  "16": {
+    "class_type": "SUPIR_conditioner",
+    "inputs": {
+      "SUPIR_model": [
+        "13",
+        0
+      ],
+      "latents": [
+        "14",
+        2
+      ],
+      "positive_prompt": "game material texture, preserve original colors, material and pattern layout, subtle surface detail, flat diffuse lighting",
+      "negative_prompt": "new objects, changed pattern, glossy, specular highlights, shadows, blurry, seams"
+    }
+  },
+  "17": {
+    "class_type": "SUPIR_sample",
+    "inputs": {
+      "SUPIR_model": [
+        "13",
+        0
+      ],
+      "latents": [
+        "15",
+        0
+      ],
+      "positive": [
+        "16",
+        0
+      ],
+      "negative": [
+        "16",
+        1
+      ],
+      "seed": 531012038478315,
+      "steps": 10,
+      "cfg_scale_start": 3.0,
+      "cfg_scale_end": 3.0,
+      "EDM_s_churn": 1,
+      "s_noise": 1.0,
+      "DPMPP_eta": 1.0,
+      "control_scale_start": 1.5,
+      "control_scale_end": 1.0,
+      "restore_cfg": 4.0,
+      "keep_model_loaded": false,
+      "sampler": "TiledRestoreDPMPP2MSampler",
+      "sampler_tile_size": 512,
+      "sampler_tile_stride": 256
+    }
+  },
+  "18": {
+    "class_type": "SUPIR_decode",
+    "inputs": {
+      "SUPIR_VAE": [
+        "14",
+        0
+      ],
+      "latents": [
+        "17",
+        0
+      ],
+      "use_tiled_vae": true,
+      "decoder_tile_size": 512,
+      "decoder_dtype": "fp32"
+    }
+  }
+}

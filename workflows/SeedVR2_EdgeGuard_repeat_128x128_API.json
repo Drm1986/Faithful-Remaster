@@ -1,0 +1,641 @@
+{
+  "1": {
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": "original_dump.png"
+    },
+    "_meta": {
+      "title": "Original dump"
+    }
+  },
+  "2": {
+    "class_type": "ImageScaleBy",
+    "inputs": {
+      "image": [
+        "36",
+        0
+      ],
+      "upscale_method": "lanczos",
+      "scale_by": 4
+    },
+    "_meta": {
+      "title": "4x appearance input"
+    }
+  },
+  "3": {
+    "class_type": "SeedVR2Preprocess",
+    "inputs": {
+      "resized_images": [
+        "2",
+        0
+      ]
+    },
+    "_meta": {
+      "title": "SeedVR2Preprocess"
+    }
+  },
+  "4": {
+    "class_type": "SaveImage",
+    "inputs": {
+      "images": [
+        "60",
+        0
+      ],
+      "filename_prefix": "faithful_seedvr2_test"
+    },
+    "_meta": {
+      "title": "FINAL protected preview"
+    }
+  },
+  "5": {
+    "class_type": "VAEEncodeTiled",
+    "inputs": {
+      "pixels": [
+        "3",
+        0
+      ],
+      "vae": [
+        "8",
+        0
+      ],
+      "tile_size": 512,
+      "overlap": 128,
+      "temporal_size": 4096,
+      "temporal_overlap": 8
+    },
+    "_meta": {
+      "title": "VAEEncodeTiled"
+    }
+  },
+  "6": {
+    "class_type": "KSampler",
+    "inputs": {
+      "model": [
+        "7",
+        0
+      ],
+      "positive": [
+        "9",
+        0
+      ],
+      "negative": [
+        "9",
+        1
+      ],
+      "latent_image": [
+        "5",
+        0
+      ],
+      "seed": 42,
+      "steps": 1,
+      "cfg": 1.0,
+      "sampler_name": "euler",
+      "scheduler": "simple",
+      "denoise": 1.0
+    },
+    "_meta": {
+      "title": "KSampler"
+    }
+  },
+  "7": {
+    "class_type": "UNETLoader",
+    "inputs": {
+      "unet_name": "seedvr2_3b_int8_convrot.safetensors",
+      "weight_dtype": "default"
+    },
+    "_meta": {
+      "title": "UNETLoader"
+    }
+  },
+  "8": {
+    "class_type": "VAELoader",
+    "inputs": {
+      "vae_name": "seedvr2_ema_vae_fp16.safetensors"
+    },
+    "_meta": {
+      "title": "VAELoader"
+    }
+  },
+  "9": {
+    "class_type": "SeedVR2Conditioning",
+    "inputs": {
+      "model": [
+        "7",
+        0
+      ],
+      "vae_conditioning": [
+        "5",
+        0
+      ]
+    },
+    "_meta": {
+      "title": "SeedVR2Conditioning"
+    }
+  },
+  "10": {
+    "class_type": "VAEDecodeTiled",
+    "inputs": {
+      "samples": [
+        "6",
+        0
+      ],
+      "vae": [
+        "8",
+        0
+      ],
+      "tile_size": 512,
+      "overlap": 128,
+      "temporal_size": 4096,
+      "temporal_overlap": 8
+    },
+    "_meta": {
+      "title": "VAEDecodeTiled"
+    }
+  },
+  "11": {
+    "class_type": "SeedVR2PostProcessing",
+    "inputs": {
+      "images": [
+        "10",
+        0
+      ],
+      "original_resized_images": [
+        "2",
+        0
+      ],
+      "color_correction_method": "none"
+    },
+    "_meta": {
+      "title": "SeedVR2PostProcessing"
+    }
+  },
+  "20": {
+    "class_type": "ImagePadForOutpaint",
+    "inputs": {
+      "image": [
+        "1",
+        0
+      ],
+      "left": 16,
+      "top": 16,
+      "right": 16,
+      "bottom": 16,
+      "feathering": 0
+    },
+    "_meta": {
+      "title": "ImagePadForOutpaint"
+    }
+  },
+  "21": {
+    "class_type": "ImageCrop",
+    "inputs": {
+      "image": [
+        "1",
+        0
+      ],
+      "width": 16,
+      "height": 128,
+      "x": 112,
+      "y": 0
+    },
+    "_meta": {
+      "title": "ImageCrop"
+    }
+  },
+  "29": {
+    "class_type": "ImageCompositeMasked",
+    "inputs": {
+      "destination": [
+        "20",
+        0
+      ],
+      "source": [
+        "21",
+        0
+      ],
+      "x": 0,
+      "y": 16,
+      "resize_source": false
+    },
+    "_meta": {
+      "title": "ImageCompositeMasked"
+    }
+  },
+  "22": {
+    "class_type": "ImageCrop",
+    "inputs": {
+      "image": [
+        "1",
+        0
+      ],
+      "width": 16,
+      "height": 128,
+      "x": 0,
+      "y": 0
+    },
+    "_meta": {
+      "title": "ImageCrop"
+    }
+  },
+  "30": {
+    "class_type": "ImageCompositeMasked",
+    "inputs": {
+      "destination": [
+        "29",
+        0
+      ],
+      "source": [
+        "22",
+        0
+      ],
+      "x": 144,
+      "y": 16,
+      "resize_source": false
+    },
+    "_meta": {
+      "title": "ImageCompositeMasked"
+    }
+  },
+  "23": {
+    "class_type": "ImageCrop",
+    "inputs": {
+      "image": [
+        "1",
+        0
+      ],
+      "width": 128,
+      "height": 16,
+      "x": 0,
+      "y": 112
+    },
+    "_meta": {
+      "title": "ImageCrop"
+    }
+  },
+  "31": {
+    "class_type": "ImageCompositeMasked",
+    "inputs": {
+      "destination": [
+        "30",
+        0
+      ],
+      "source": [
+        "23",
+        0
+      ],
+      "x": 16,
+      "y": 0,
+      "resize_source": false
+    },
+    "_meta": {
+      "title": "ImageCompositeMasked"
+    }
+  },
+  "24": {
+    "class_type": "ImageCrop",
+    "inputs": {
+      "image": [
+        "1",
+        0
+      ],
+      "width": 128,
+      "height": 16,
+      "x": 0,
+      "y": 0
+    },
+    "_meta": {
+      "title": "ImageCrop"
+    }
+  },
+  "32": {
+    "class_type": "ImageCompositeMasked",
+    "inputs": {
+      "destination": [
+        "31",
+        0
+      ],
+      "source": [
+        "24",
+        0
+      ],
+      "x": 16,
+      "y": 144,
+      "resize_source": false
+    },
+    "_meta": {
+      "title": "ImageCompositeMasked"
+    }
+  },
+  "25": {
+    "class_type": "ImageCrop",
+    "inputs": {
+      "image": [
+        "1",
+        0
+      ],
+      "width": 16,
+      "height": 16,
+      "x": 112,
+      "y": 112
+    },
+    "_meta": {
+      "title": "ImageCrop"
+    }
+  },
+  "33": {
+    "class_type": "ImageCompositeMasked",
+    "inputs": {
+      "destination": [
+        "32",
+        0
+      ],
+      "source": [
+        "25",
+        0
+      ],
+      "x": 0,
+      "y": 0,
+      "resize_source": false
+    },
+    "_meta": {
+      "title": "ImageCompositeMasked"
+    }
+  },
+  "26": {
+    "class_type": "ImageCrop",
+    "inputs": {
+      "image": [
+        "1",
+        0
+      ],
+      "width": 16,
+      "height": 16,
+      "x": 0,
+      "y": 112
+    },
+    "_meta": {
+      "title": "ImageCrop"
+    }
+  },
+  "34": {
+    "class_type": "ImageCompositeMasked",
+    "inputs": {
+      "destination": [
+        "33",
+        0
+      ],
+      "source": [
+        "26",
+        0
+      ],
+      "x": 144,
+      "y": 0,
+      "resize_source": false
+    },
+    "_meta": {
+      "title": "ImageCompositeMasked"
+    }
+  },
+  "27": {
+    "class_type": "ImageCrop",
+    "inputs": {
+      "image": [
+        "1",
+        0
+      ],
+      "width": 16,
+      "height": 16,
+      "x": 112,
+      "y": 0
+    },
+    "_meta": {
+      "title": "ImageCrop"
+    }
+  },
+  "35": {
+    "class_type": "ImageCompositeMasked",
+    "inputs": {
+      "destination": [
+        "34",
+        0
+      ],
+      "source": [
+        "27",
+        0
+      ],
+      "x": 0,
+      "y": 144,
+      "resize_source": false
+    },
+    "_meta": {
+      "title": "ImageCompositeMasked"
+    }
+  },
+  "28": {
+    "class_type": "ImageCrop",
+    "inputs": {
+      "image": [
+        "1",
+        0
+      ],
+      "width": 16,
+      "height": 16,
+      "x": 0,
+      "y": 0
+    },
+    "_meta": {
+      "title": "ImageCrop"
+    }
+  },
+  "36": {
+    "class_type": "ImageCompositeMasked",
+    "inputs": {
+      "destination": [
+        "35",
+        0
+      ],
+      "source": [
+        "28",
+        0
+      ],
+      "x": 144,
+      "y": 144,
+      "resize_source": false
+    },
+    "_meta": {
+      "title": "ImageCompositeMasked"
+    }
+  },
+  "12": {
+    "class_type": "ImageCrop",
+    "inputs": {
+      "image": [
+        "11",
+        0
+      ],
+      "width": 512,
+      "height": 512,
+      "x": 64,
+      "y": 64
+    },
+    "_meta": {
+      "title": "Exact original extent / no padding"
+    }
+  },
+  "40": {
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": "baseline.png"
+    },
+    "_meta": {
+      "title": "Current output baseline"
+    }
+  },
+  "41": {
+    "class_type": "ImageScale",
+    "inputs": {
+      "image": [
+        "40",
+        0
+      ],
+      "upscale_method": "lanczos",
+      "width": 512,
+      "height": 512,
+      "crop": "disabled"
+    },
+    "_meta": {
+      "title": "Baseline at comparison resolution"
+    }
+  },
+  "42": {
+    "class_type": "SolidMask",
+    "inputs": {
+      "value": 0.0,
+      "width": 512,
+      "height": 512
+    },
+    "_meta": {
+      "title": "SolidMask"
+    }
+  },
+  "43": {
+    "class_type": "SolidMask",
+    "inputs": {
+      "value": 1.0,
+      "width": 480,
+      "height": 480
+    },
+    "_meta": {
+      "title": "Editable interior only"
+    }
+  },
+  "44": {
+    "class_type": "FeatherMask",
+    "inputs": {
+      "mask": [
+        "43",
+        0
+      ],
+      "left": 32,
+      "top": 32,
+      "right": 32,
+      "bottom": 32
+    },
+    "_meta": {
+      "title": "Soft transition inside guard"
+    }
+  },
+  "45": {
+    "class_type": "MaskComposite",
+    "inputs": {
+      "destination": [
+        "42",
+        0
+      ],
+      "source": [
+        "44",
+        0
+      ],
+      "x": 16,
+      "y": 16,
+      "operation": "add"
+    },
+    "_meta": {
+      "title": "Outer border stays baseline"
+    }
+  },
+  "60": {
+    "class_type": "ImageCompositeMasked",
+    "inputs": {
+      "destination": [
+        "41",
+        0
+      ],
+      "source": [
+        "12",
+        0
+      ],
+      "x": 0,
+      "y": 0,
+      "resize_source": false,
+      "mask": [
+        "45",
+        0
+      ]
+    },
+    "_meta": {
+      "title": "Baseline-protected candidate"
+    }
+  },
+  "61": {
+    "class_type": "SaveImage",
+    "inputs": {
+      "images": [
+        "12",
+        0
+      ],
+      "filename_prefix": "guard_raw"
+    },
+    "_meta": {
+      "title": "Raw crop (diagnostic)"
+    }
+  },
+  "62": {
+    "class_type": "SaveImage",
+    "inputs": {
+      "images": [
+        "41",
+        0
+      ],
+      "filename_prefix": "guard_baseline"
+    },
+    "_meta": {
+      "title": "Comparison baseline"
+    }
+  },
+  "64": {
+    "class_type": "MaskToImage",
+    "inputs": {
+      "mask": [
+        "45",
+        0
+      ]
+    },
+    "_meta": {
+      "title": "MaskToImage"
+    }
+  },
+  "63": {
+    "class_type": "SaveImage",
+    "inputs": {
+      "images": [
+        "64",
+        0
+      ],
+      "filename_prefix": "guard_mask"
+    },
+    "_meta": {
+      "title": "Editable mask"
+    }
+  }
+}

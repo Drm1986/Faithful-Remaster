@@ -1,5 +1,20 @@
 # Faithful Remaster — Complete Getting Started Tutorial
 
+## Required first: Python for Windows
+
+Download Python for Windows from:
+
+https://www.python.org/downloads/windows/
+
+During installation, enable **Add Python to PATH**. Then install the required Python package dependencies from the Faithful Remaster folder:
+
+```powershell
+py -m pip install -r requirements.txt
+```
+
+Pillow is required for texture validation, previews, alpha preservation, and cleanup detection.
+
+
 This tutorial walks through the safest way to install requirements, create your first texture-remastering profile, process a small test set, review the outputs, and then scale up to Batch Queue.
 
 The tutorial assumes you are using the Windows package for **Faithful Remaster v11.10.31**.

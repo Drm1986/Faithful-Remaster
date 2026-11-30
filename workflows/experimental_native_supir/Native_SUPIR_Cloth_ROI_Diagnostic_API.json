@@ -1,0 +1,660 @@
+{
+  "1": {
+    "inputs": {
+      "image": "original_dump.png"
+    },
+    "class_type": "LoadImage",
+    "_meta": {
+      "title": "1. Original texture dump"
+    },
+    "is_changed": [
+      "b5f6ae2f6435161e029f710ba7a32b12099f4fceb097c58f1407ecd13adc01f9"
+    ]
+  },
+  "2": {
+    "inputs": {
+      "upscale_model": [
+        "3",
+        0
+      ],
+      "image": [
+        "1",
+        0
+      ]
+    },
+    "class_type": "ImageUpscaleWithModel",
+    "_meta": {
+      "title": "Upscale Image (using Model)"
+    }
+  },
+  "3": {
+    "inputs": {
+      "model_name": "4x-UltraSharpV2.safetensors"
+    },
+    "class_type": "UpscaleModelLoader",
+    "_meta": {
+      "title": "Load Main Upscale Model (UltraSharp)"
+    }
+  },
+  "4": {
+    "inputs": {
+      "filename_prefix": "Faithful_PREVIEW_ONLY/Native_SUPIR_Cloth_ROI_Diagnostic",
+      "images": [
+        "material_rgba",
+        0
+      ]
+    },
+    "class_type": "SaveImage",
+    "_meta": {
+      "title": "Save Image"
+    }
+  },
+  "5": {
+    "inputs": {
+      "pixels": [
+        "15:26",
+        0
+      ],
+      "vae": [
+        "11",
+        2
+      ]
+    },
+    "class_type": "VAEEncode",
+    "_meta": {
+      "title": "VAE Encode"
+    }
+  },
+  "6": {
+    "inputs": {
+      "seed": 531012038478315,
+      "steps": 1,
+      "cfg": 4.0,
+      "sampler_name": "euler",
+      "scheduler": "karras",
+      "denoise": 0.08,
+      "model": [
+        "11",
+        0
+      ],
+      "positive": [
+        "7",
+        0
+      ],
+      "negative": [
+        "7",
+        1
+      ],
+      "latent_image": [
+        "5",
+        0
+      ]
+    },
+    "class_type": "KSampler",
+    "_meta": {
+      "title": "KSampler"
+    }
+  },
+  "7": {
+    "inputs": {
+      "strength": 0.85,
+      "start_percent": 0.0,
+      "end_percent": 1.0,
+      "control_net": [
+        "8",
+        0
+      ],
+      "image": [
+        "2",
+        0
+      ],
+      "positive": [
+        "9",
+        0
+      ],
+      "negative": [
+        "10",
+        0
+      ]
+    },
+    "class_type": "ControlNetApplyAdvanced",
+    "_meta": {
+      "title": "Apply ControlNet (ACTIVE, Main RGB Upscale Hint)"
+    }
+  },
+  "8": {
+    "inputs": {
+      "control_net_name": "controlnet-tile-sdxl-1.0.safetensors"
+    },
+    "class_type": "ControlNetLoader",
+    "_meta": {
+      "title": "Load ControlNet Model"
+    }
+  },
+  "9": {
+    "inputs": {
+      "text": "\"high resolution game texture,\npreserve geometry,\npreserve structure,\npreserve original details\"\n\n",
+      "clip": [
+        "11",
+        1
+      ]
+    },
+    "class_type": "CLIPTextEncode",
+    "_meta": {
+      "title": "CLIP Text Encode (Prompt)"
+    }
+  },
+  "10": {
+    "inputs": {
+      "text": "\"new objects,\nchanged layout,\npainting,\nconcept art,\nblurry\"",
+      "clip": [
+        "11",
+        1
+      ]
+    },
+    "class_type": "CLIPTextEncode",
+    "_meta": {
+      "title": "CLIP Text Encode (Prompt)"
+    }
+  },
+  "11": {
+    "inputs": {
+      "ckpt_name": "dreamshaperXL_lightningDPMSDE.safetensors"
+    },
+    "class_type": "CheckpointLoaderSimple",
+    "_meta": {
+      "title": "Load Checkpoint"
+    }
+  },
+  "12": {
+    "inputs": {
+      "samples": [
+        "6",
+        0
+      ],
+      "vae": [
+        "11",
+        2
+      ]
+    },
+    "class_type": "VAEDecode",
+    "_meta": {
+      "title": "VAE Decode"
+    }
+  },
+  "30:27": {
+    "inputs": {
+      "value": 1.1
+    },
+    "class_type": "PrimitiveFloat",
+    "_meta": {
+      "title": "Float"
+    }
+  },
+  "30:28": {
+    "inputs": {
+      "value": 0.12
+    },
+    "class_type": "PrimitiveFloat",
+    "_meta": {
+      "title": "Float"
+    }
+  },
+  "30:29": {
+    "inputs": {
+      "value": 0.025
+    },
+    "class_type": "PrimitiveFloat",
+    "_meta": {
+      "title": "Float"
+    }
+  },
+  "30:26": {
+    "inputs": {
+      "fragment_shader": "#version 300 es\nprecision highp float;\nuniform sampler2D u_image0; // SDXL decoded appearance\nuniform sampler2D u_image1; // native Strong Believer hybrid detail\nuniform float u_float0; // bounded local detail gain\nuniform float u_float1; // low-frequency refinement influence\nuniform float u_float2; // maximum tone correction before influence\nin vec2 v_texCoord;\nlayout(location = 0) out vec4 fragColor0;\nfloat lum(vec3 value) { return dot(value,vec3(0.2126,0.7152,0.0722)); }\nvoid main() {\n    vec2 stepUV=1.0/vec2(textureSize(u_image1,0));\n    vec4 native=texture(u_image1,v_texCoord);\n    vec3 nativeBlur=vec3(0.0), refinedBlur=vec3(0.0);\n    vec3 lower=native.rgb, upper=native.rgb;\n    float weights=0.0;\n    for(int y=-1;y<=1;y++) for(int x=-1;x<=1;x++) {\n        float w=(x==0?2.0:1.0)*(y==0?2.0:1.0);\n        vec2 uv=clamp(v_texCoord+vec2(float(x),float(y))*stepUV,stepUV*0.5,vec2(1.0)-stepUV*0.5);\n        vec3 reference=texture(u_image1,uv).rgb;\n        nativeBlur+=reference*w;\n        refinedBlur+=texture(u_image0,uv).rgb*w;\n        lower=min(lower,reference);upper=max(upper,reference);\n        weights+=w;\n    }\n    nativeBlur/=weights;refinedBlur/=weights;\n    // SDXL contributes bounded low-frequency appearance, not replacement edges.\n    vec3 shift=clamp(refinedBlur-nativeBlur,vec3(-u_float2),vec3(u_float2))*u_float1;\n    float detail=lum(native.rgb-nativeBlur)*u_float0;\n    vec3 result=clamp(native.rgb+shift+vec3(detail),lower,upper);\n    // Keep the exact native outer band. No implicit wrap/UV assumptions.\n    vec2 pixel=v_texCoord/stepUV;\n    vec2 dimensions=vec2(textureSize(u_image1,0));\n    if(pixel.x<1.0||pixel.y<1.0||pixel.x>dimensions.x-1.0||pixel.y>dimensions.y-1.0)\n        result=native.rgb;\n    fragColor0=vec4(clamp(result,0.0,1.0),native.a);\n}\n",
+      "size_mode": "from_input",
+      "images.image0": [
+        "12",
+        0
+      ],
+      "floats.u_float0": [
+        "30:27",
+        0
+      ],
+      "floats.u_float1": [
+        "30:28",
+        0
+      ],
+      "floats.u_float2": [
+        "30:29",
+        0
+      ],
+      "images.image1": [
+        "15:26",
+        0
+      ]
+    },
+    "class_type": "GLSLShader",
+    "_meta": {
+      "title": "Strong Believer: preserved native detail + bounded refinement"
+    }
+  },
+  "13": {
+    "inputs": {
+      "model_name": "RealESRGAN_x4plus.safetensors"
+    },
+    "class_type": "UpscaleModelLoader",
+    "_meta": {
+      "title": "Load Cleanup Upscale Model (RealESRGAN)"
+    }
+  },
+  "14": {
+    "inputs": {
+      "upscale_model": [
+        "13",
+        0
+      ],
+      "image": [
+        "1",
+        0
+      ]
+    },
+    "class_type": "ImageUpscaleWithModel",
+    "_meta": {
+      "title": "RealESRGAN Cleanup Donor"
+    }
+  },
+  "15:27": {
+    "inputs": {
+      "value": 0.22
+    },
+    "class_type": "PrimitiveFloat",
+    "_meta": {
+      "title": "Cleanup Amount"
+    }
+  },
+  "15:28": {
+    "inputs": {
+      "value": 0.01
+    },
+    "class_type": "PrimitiveFloat",
+    "_meta": {
+      "title": "Detail Preservation Threshold"
+    }
+  },
+  "15:29": {
+    "inputs": {
+      "value": 0.55
+    },
+    "class_type": "PrimitiveFloat",
+    "_meta": {
+      "title": "Shadow Cleanup Strength"
+    }
+  },
+  "15:30": {
+    "inputs": {
+      "value": 0.45
+    },
+    "class_type": "PrimitiveFloat",
+    "_meta": {
+      "title": "Dark Area Cleanup"
+    }
+  },
+  "15:26": {
+    "inputs": {
+      "fragment_shader": "#version 300 es\nprecision highp float;\n\nuniform sampler2D u_image0; // UltraSharp faithful base\nuniform sampler2D u_image1; // RealESRGAN cleanup donor\nuniform float u_float0;     // cleanup amount, default 0.22\nuniform float u_float1;     // detail preservation threshold, default 0.010\nuniform float u_float2;     // shadow cleanup strength, default 0.55\nuniform float u_float3;     // dark-area cleanup, default 0.45\n\nin vec2 v_texCoord;\nlayout(location = 0) out vec4 fragColor0;\n\nfloat lum(vec3 c) {\n    return dot(c, vec3(0.2126, 0.7152, 0.0722));\n}\n\nvec4 blur3x3(sampler2D tex, vec2 uv, vec2 texel) {\n    vec4 b = vec4(0.0);\n    b += texture(tex, uv + texel * vec2(-1.0,-1.0));\n    b += texture(tex, uv + texel * vec2( 0.0,-1.0)) * 2.0;\n    b += texture(tex, uv + texel * vec2( 1.0,-1.0));\n    b += texture(tex, uv + texel * vec2(-1.0, 0.0)) * 2.0;\n    b += texture(tex, uv) * 4.0;\n    b += texture(tex, uv + texel * vec2( 1.0, 0.0)) * 2.0;\n    b += texture(tex, uv + texel * vec2(-1.0, 1.0));\n    b += texture(tex, uv + texel * vec2( 0.0, 1.0)) * 2.0;\n    b += texture(tex, uv + texel * vec2( 1.0, 1.0));\n    return b / 16.0;\n}\n\nvoid main() {\n    vec2 texel = 1.0 / vec2(textureSize(u_image0, 0));\n    vec4 faithful = texture(u_image0, v_texCoord);\n    vec4 clean = texture(u_image1, v_texCoord);\n    vec4 faithfulBlur = blur3x3(u_image0, v_texCoord, texel);\n\n    vec3 detail = faithful.rgb - faithfulBlur.rgb;\n    float detailEnergy = max(max(abs(detail.r), abs(detail.g)), abs(detail.b));\n    float preserveDetail = smoothstep(u_float1, u_float1 * 4.0, detailEnergy);\n\n    float faithfulLuma = lum(faithful.rgb);\n    float cleanLuma = lum(clean.rgb);\n    float suspiciousDarkness = max(cleanLuma - faithfulLuma, 0.0);\n    float shadowMask = smoothstep(0.02, 0.14, suspiciousDarkness) * u_float2;\n    float darkMask = (1.0 - smoothstep(0.08, 0.38, faithfulLuma)) * u_float3;\n\n    float flatCleanup = (1.0 - preserveDetail) * u_float0;\n    float cleanupMask = clamp(max(flatCleanup, max(shadowMask, darkMask * (1.0 - preserveDetail))), 0.0, 0.85);\n\n    vec3 result = mix(faithful.rgb, clean.rgb, cleanupMask);\n    // Strong Believer Calm 4%: retain stronger micro-detail while keeping a small cleanup blend.\n    result = mix(result, clean.rgb, 0.04);\n    fragColor0 = vec4(clamp(result, 0.0, 1.0), faithful.a);\n}\n",
+      "size_mode": "from_input",
+      "images.image0": [
+        "2",
+        0
+      ],
+      "images.image1": [
+        "14",
+        0
+      ],
+      "floats.u_float0": [
+        "15:27",
+        0
+      ],
+      "floats.u_float1": [
+        "15:28",
+        0
+      ],
+      "floats.u_float2": [
+        "15:29",
+        0
+      ],
+      "floats.u_float3": [
+        "15:30",
+        0
+      ]
+    },
+    "class_type": "GLSLShader",
+    "_meta": {
+      "title": "Strong Believer Merge (4% Calmer)"
+    }
+  },
+  "material_base": {
+    "class_type": "ImageScaleBy",
+    "inputs": {
+      "image": [
+        "30:26",
+        0
+      ],
+      "upscale_method": "lanczos",
+      "scale_by": 2.0
+    }
+  },
+  "material_base_rgb": {
+    "class_type": "SplitImageWithAlpha",
+    "inputs": {
+      "image": [
+        "material_base",
+        0
+      ]
+    }
+  },
+  "material_14": {
+    "class_type": "CLIPTextEncode",
+    "inputs": {
+      "clip": [
+        "11",
+        1
+      ],
+      "text": "ivory woven linen fabric, fine interlaced warp and weft threads, subtle cloth fibers, preserve existing folds and stains, preserve original ivory color, game diffuse albedo texture, flat diffuse lighting"
+    }
+  },
+  "material_15": {
+    "class_type": "CLIPTextEncode",
+    "inputs": {
+      "clip": [
+        "11",
+        1
+      ],
+      "text": "new objects, changed folds, embroidery, buttons, text, holes, torn cloth, glossy, specular highlights, new shadows, plastic, skin, large bumps, oversharpening, noisy"
+    }
+  },
+  "material_18": {
+    "class_type": "VAEEncodeTiled",
+    "inputs": {
+      "pixels": [
+        "material_context",
+        0
+      ],
+      "vae": [
+        "11",
+        2
+      ],
+      "tile_size": 512,
+      "overlap": 64,
+      "temporal_size": 64,
+      "temporal_overlap": 8
+    }
+  },
+  "material_19": {
+    "class_type": "KSampler",
+    "inputs": {
+      "model": [
+        "native_supir_apply",
+        0
+      ],
+      "positive": [
+        "material_14",
+        0
+      ],
+      "negative": [
+        "material_15",
+        0
+      ],
+      "latent_image": [
+        "material_18",
+        0
+      ],
+      "seed": 531012038478315,
+      "steps": 8,
+      "cfg": 2.0,
+      "sampler_name": "dpmpp_sde",
+      "scheduler": "karras",
+      "denoise": 0.45
+    }
+  },
+  "material_20": {
+    "class_type": "VAEDecodeTiled",
+    "inputs": {
+      "samples": [
+        "material_19",
+        0
+      ],
+      "vae": [
+        "11",
+        2
+      ],
+      "tile_size": 512,
+      "overlap": 64,
+      "temporal_size": 64,
+      "temporal_overlap": 8
+    }
+  },
+  "material_blend": {
+    "class_type": "ImageBlend",
+    "inputs": {
+      "image1": [
+        "material_context",
+        0
+      ],
+      "image2": [
+        "material_20",
+        0
+      ],
+      "blend_factor": 0.75,
+      "blend_mode": "normal"
+    },
+    "_meta": {
+      "title": "Material influence (inside painted area only)"
+    }
+  },
+  "material_mask": {
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": "painted_selection.png"
+    },
+    "_meta": {
+      "title": "2. Load SAME source; right-click > Open in MaskEditor; paint ONLY material"
+    },
+    "is_changed": [
+      "5a548ca31a06c2b825e2a779bfb933409e6afd3ce00876152ca3202253f558a5"
+    ]
+  },
+  "material_mask_image": {
+    "class_type": "MaskToImage",
+    "inputs": {
+      "mask": [
+        "material_mask",
+        1
+      ]
+    }
+  },
+  "material_mask_resize": {
+    "class_type": "ImageScaleBy",
+    "inputs": {
+      "image": [
+        "material_mask_image",
+        0
+      ],
+      "upscale_method": "nearest-exact",
+      "scale_by": 8.0
+    }
+  },
+  "material_mask_target": {
+    "class_type": "ImageToMask",
+    "inputs": {
+      "image": [
+        "material_mask_resize",
+        0
+      ],
+      "channel": "red"
+    }
+  },
+  "material_composite": {
+    "class_type": "ImageCompositeMasked",
+    "inputs": {
+      "destination": [
+        "material_base",
+        0
+      ],
+      "source": [
+        "material_blend",
+        0
+      ],
+      "x": 0,
+      "y": 0,
+      "resize_source": false,
+      "mask": [
+        "material_context_mask",
+        0
+      ]
+    },
+    "_meta": {
+      "title": "Protected outside paint: Strong baseline"
+    }
+  },
+  "material_alpha_invert": {
+    "class_type": "InvertMask",
+    "inputs": {
+      "mask": [
+        "1",
+        1
+      ]
+    }
+  },
+  "material_alpha_image": {
+    "class_type": "MaskToImage",
+    "inputs": {
+      "mask": [
+        "material_alpha_invert",
+        0
+      ]
+    }
+  },
+  "material_alpha_resize": {
+    "class_type": "ImageScaleBy",
+    "inputs": {
+      "image": [
+        "material_alpha_image",
+        0
+      ],
+      "upscale_method": "bilinear",
+      "scale_by": 8.0
+    }
+  },
+  "material_alpha_channel": {
+    "class_type": "ImageToMask",
+    "inputs": {
+      "image": [
+        "material_alpha_resize",
+        0
+      ],
+      "channel": "red"
+    }
+  },
+  "material_alpha_joinmask": {
+    "class_type": "InvertMask",
+    "inputs": {
+      "mask": [
+        "material_alpha_channel",
+        0
+      ]
+    }
+  },
+  "material_rgba": {
+    "class_type": "JoinImageWithAlpha",
+    "inputs": {
+      "image": [
+        "material_composite",
+        0
+      ],
+      "alpha": [
+        "material_alpha_joinmask",
+        0
+      ]
+    }
+  },
+  "material_preview": {
+    "class_type": "PreviewImage",
+    "inputs": {
+      "images": [
+        "material_base",
+        0
+      ]
+    },
+    "_meta": {
+      "title": "Baseline at SAME target size"
+    }
+  },
+  "material_context": {
+    "class_type": "ImageCrop",
+    "inputs": {
+      "image": [
+        "material_base_rgb",
+        0
+      ],
+      "width": 512,
+      "height": 1024,
+      "x": 0,
+      "y": 0
+    }
+  },
+  "material_context_mask": {
+    "class_type": "CropMask",
+    "inputs": {
+      "mask": [
+        "material_mask_target",
+        0
+      ],
+      "width": 512,
+      "height": 1024,
+      "x": 0,
+      "y": 0
+    }
+  },
+  "native_supir_load": {
+    "class_type": "ModelPatchLoader",
+    "inputs": {
+      "name": "SUPIR-v0F_fp16.safetensors"
+    }
+  },
+  "native_supir_apply": {
+    "class_type": "SUPIRApply",
+    "inputs": {
+      "model": [
+        "11",
+        0
+      ],
+      "model_patch": [
+        "native_supir_load",
+        0
+      ],
+      "vae": [
+        "11",
+        2
+      ],
+      "image": [
+        "material_context",
+        0
+      ],
+      "strength_start": 1.0,
+      "strength_end": 1.0,
+      "restore_cfg": 4.0,
+      "restore_cfg_s_tmin": 0.05
+    }
+  },
+  "native_candidate_preview": {
+    "class_type": "PreviewImage",
+    "inputs": {
+      "images": [
+        "material_20",
+        0
+      ]
+    }
+  }
+}

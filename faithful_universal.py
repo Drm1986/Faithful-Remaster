@@ -17,6 +17,9 @@ import time
 import urllib.parse
 import urllib.request
 import uuid
+import texture_core
+import texture_fidelity
+import texture_stencil
 from pathlib import Path
 
 try:
@@ -69,6 +72,7 @@ def install(fr):
         "backend_restart_offline_grace_seconds": 15,
         "backend_restart_retry_seconds": 60,
         "backend_interrupted_job_retries": 1,
+        "auto_delete_comfy_outputs_after_save": False,
     })
     for key in (
         "active_backend_id", "alpha_backend_id", "skip_dynamic_efb_postprocess", "n64_strip_safe_enabled",
@@ -79,6 +83,7 @@ def install(fr):
         "backend_restart_offline_grace_seconds",
         "backend_restart_retry_seconds",
         "backend_interrupted_job_retries",
+        "auto_delete_comfy_outputs_after_save",
     ):
         if key not in fr.PROFILE_SETTING_KEYS:
             fr.PROFILE_SETTING_KEYS.append(key)
@@ -207,8 +212,12 @@ def find_backend_profile(fr, value=None, cfg=None):
             # Seamless migration: old per-profile ComfyUI fields continue to drive
             # the default local backend until the user edits Backend Manager.
             if found["id"] == "default_comfyui" and cfg:
-                found["api_url"] = str(cfg.get("comfy_url") or found["api_url"])
-                found["start_file"] = str(cfg.get("comfy_start_file") or found["start_file"])
+                # Legacy per-profile values are migration fallbacks only. Once
+                # Backend Manager has a saved value it must remain authoritative.
+                if not found["api_url"]:
+                    found["api_url"] = str(cfg.get("comfy_url") or "")
+                if not found["start_file"]:
+                    found["start_file"] = str(cfg.get("comfy_start_file") or "")
             return found
     return dict(data["backends"][0])
 
@@ -266,7 +275,7 @@ def _launch_backend(fr, backend, show_errors=False):
             return False
 
 
-def run_backend_workflow_to_file(fr, backend, workflow_profile, image_path, filename_prefix, timeout=900, task_type="standard"):
+def run_backend_workflow_to_file(fr, backend, workflow_profile, image_path, filename_prefix, timeout=900, task_type="standard", workflow_override=None):
     kind = str(backend.get("type") or "comfyui").lower()
     api_text = str(workflow_profile.get("api_path") or "").strip()
     ui_text = str(workflow_profile.get("ui_path") or "").strip()
@@ -279,9 +288,9 @@ def run_backend_workflow_to_file(fr, backend, workflow_profile, image_path, file
             require_reachable=True,
         )
         return fr.run_comfy_image_workflow_to_file(
-            str(backend.get("api_url") or ""), validation["workflow"], Path(image_path),
+            str(backend.get("api_url") or ""), workflow_override if workflow_override is not None else validation["workflow"], Path(image_path),
             validation["load_node"], validation["save_node"],
-            filename_prefix, int(timeout),
+            filename_prefix, int(timeout), str(backend.get("start_file") or ""),
         )
 
     if kind == "external_command":
@@ -332,7 +341,7 @@ def _patch_workflow_profiles(fr):
                 "api_path": str(wf / "Faithful_RGB_Workflow_API_Clean_Heart.json"),
                 "load_node": "1", "save_node": "4", "builtin": True,
                 "enabled": True, "show_as_mode": True, "task_type": "standard",
-                "output_scale": 4, "backend_id": "",
+                "output_scale": 4, "backend_id": "", "alpha_policy": "workflow",
             },
             {
                 "id": "strong_believer", "name": "Strong Believer",
@@ -340,7 +349,15 @@ def _patch_workflow_profiles(fr):
                 "api_path": str(wf / "Faithful_RGB_Workflow_API_Strong_Believer.json"),
                 "load_node": "1", "save_node": "4", "builtin": True,
                 "enabled": True, "show_as_mode": True, "task_type": "standard",
-                "output_scale": 4, "backend_id": "",
+                "output_scale": 4, "backend_id": "", "alpha_policy": "workflow",
+            },
+            {
+                "id": "fruitful_seed", "name": "Fruitful Seed",
+                "ui_path": str(wf / "Faithful_RGB_Workflow_UI_Fruitful_Seed.json"),
+                "api_path": str(wf / "Faithful_RGB_Workflow_API_Fruitful_Seed.json"),
+                "load_node": "1", "save_node": "4", "builtin": True,
+                "enabled": True, "show_as_mode": True, "task_type": "standard",
+                "output_scale": 4, "backend_id": "", "alpha_policy": "workflow", "native_size_only": False,
             },
             {
                 "id": "n64_strip_safe", "name": "N64 Strip Safe",
@@ -373,9 +390,16 @@ def _patch_workflow_profiles(fr):
             "task_type": str(row.get("task_type") or "standard").strip(),
             "output_scale": _positive_int(row.get("output_scale"), 4),
             "backend_id": str(row.get("backend_id") or "").strip(),
+            "alpha_policy": 'workflow' if row.get('alpha_policy')=='workflow' else 'source',
+            "native_size_only": bool(row.get('native_size_only',False)),
         }
 
     def save_profiles(rows):
+        if fr.WORKFLOW_PROFILES_PATH.is_file():
+            backup = fr.DATA_DIR / 'migration_backups' / '11.10.83' / 'workflow_profiles.json'
+            if not backup.exists():
+                backup.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(fr.WORKFLOW_PROFILES_PATH, backup)
         clean = []
         seen = set()
         for row in rows:
@@ -417,7 +441,7 @@ def _patch_workflow_profiles(fr):
                 changed = True
                 continue
             saved = by_id[did]
-            for key in ("name", "builtin", "task_type", "show_as_mode"):
+            for key in ("name", "builtin", "task_type", "show_as_mode", "alpha_policy", "native_size_only"):
                 if saved.get(key) != normalized_default[key]:
                     saved[key] = normalized_default[key]
                     changed = True
@@ -471,7 +495,8 @@ def _patch_workflow_profiles(fr):
                         saved[key] = normalized_default[key]
                         changed = True
 
-        result = list(by_id.values())
+        builtin_ids={row['id'] for row in defaults}
+        result=[by_id[row['id']] for row in defaults]+[row for key,row in by_id.items() if key not in builtin_ids]
         if changed or not fr.WORKFLOW_PROFILES_PATH.exists():
             save_profiles(result)
         return result
@@ -515,6 +540,8 @@ def _patch_workflow_profiles(fr):
             "task_type": str(profile.get("task_type") or "standard"),
             "output_scale": str(profile.get("output_scale") or 4),
             "backend_id": str(profile.get("backend_id") or ""),
+            "alpha_policy": str(profile.get('alpha_policy') or 'source'),
+            "native_size_only": bool(profile.get('native_size_only',False)),
         }
         return hashlib.sha256(json.dumps(semantic, sort_keys=True).encode("utf-8")).hexdigest()
 
@@ -769,15 +796,41 @@ def _patch_worker(fr):
     fr.Worker.run = run_with_backend_watchdog
 
     def process_one(self, path):
+        self.cfg = texture_core.normalize_settings(self.cfg)
         path = Path(path)
         dump_folder = Path(self.cfg["dump_folder"])
         load_folder = Path(self.cfg["load_folder"])
+        # Keep the same early guards as the core worker: the universal adapter
+        # replaces Worker.process_one, so it must explicitly preserve them.
+        for guard in ("duckstation_duplicate_guard_before_process",
+                      "quarantine_matching_stp_texpage_before_process",
+                      "create_rules_guard_before_process"):
+            checker = getattr(self, guard, None)
+            if callable(checker):
+                verdict = checker(path)
+                if verdict:
+                    return verdict
         if self.cfg.get("emulator") == "Azahar / Citra" and self.cfg.get("auto_sync_azahar_pack_json", True):
             fr.sync_azahar_pack_json(dump_folder, load_folder, self.log)
 
         alpha = self.cfg.get("preserve_alpha", True) and fr.has_alpha(path)
         out_path = fr.output_path_for_input(path, dump_folder, load_folder)
+        if path.resolve() == out_path.resolve():
+            raise ValueError('Dump and Load paths must differ; the original dump cannot be overwritten')
         out_path.parent.mkdir(parents=True, exist_ok=True)
+        early_material = fr.effective_material_detail_settings(path, self.cfg, self.texture_material_overrides)[1]
+        early_surface = texture_core.transparency_info(path, early_material)
+        early_preset = fr.effective_texture_preset(path,self.cfg,self.texture_preset_overrides)
+        early_profile = {'id':{'Fruitful Seed':'fruitful_seed','Strong Believer':'strong_believer'}.get(fr.normalize_faithfulness_preset(early_preset),'')}
+        thin_before_tiny_filter = texture_fidelity.thin_recovery(early_profile,early_surface)
+        small_before_tiny_filter = texture_fidelity.small_native_recovery(early_profile,early_surface)
+        if self.cfg.get("skip_tiny_textures_before_comfy", True) and not self.cfg.get('size_routing_enabled',False) and not alpha and not early_surface['effect_safe'] and not (thin_before_tiny_filter or small_before_tiny_filter):
+            tiny_size = fr._image_dimensions_fast(path)
+            min_side = max(1, int(self.cfg.get("tiny_texture_min_side", 16) or 16))
+            if tiny_size and min(tiny_size) < min_side:
+                self.no_output_terminal_this_session.add(str(path))
+                self.log(f"Tiny texture skipped before backend: {path.name} ({tiny_size[0]}x{tiny_size[1]})")
+                return "tiny_texture_skipped"
         self.stats["current_input_path"] = str(path)
         self.stats["current_output_path"] = ""
         self.stats["current_texture_stage"] = "Preparing"
@@ -790,14 +843,14 @@ def _patch_worker(fr):
             self.stats["exceptions_skipped"] = self.stats.get("exceptions_skipped", 0) + 1
             return "exception_skipped"
 
-        if self.cfg.get("skip_dynamic_efb_postprocess", True):
+        if self.cfg.get("skip_dynamic_efb_postprocess", False):
             is_dynamic, reason = fr.detect_dynamic_efb_postprocess_dump(path, self.cfg)
             if is_dynamic:
                 self.stats["cutscene_buffers_skipped"] = self.stats.get("cutscene_buffers_skipped", 0) + 1
                 self.log(f"Dynamic EFB/post-processing dump skipped and KEPT: {path.name} ({reason})")
                 return "dynamic_efb_skipped"
 
-        if self.cfg.get("skip_cutscene_buffers", True):
+        if self.cfg.get("skip_cutscene_buffers", False):
             is_buffer, reason = fr.detect_cutscene_buffer(path, self.cfg, include_dynamic=False)
             if is_buffer:
                 self.stats["cutscene_buffers_skipped"] = self.stats.get("cutscene_buffers_skipped", 0) + 1
@@ -813,6 +866,7 @@ def _patch_worker(fr):
                 return "cutscene_buffer_skipped"
 
         temporary_paths = []
+        saved_successfully = False
         processing_input = path
         try:
             strip, strip_reason = is_n64_strip_texture(fr, path, self.cfg)
@@ -833,6 +887,8 @@ def _patch_worker(fr):
                 self.log(f"N64 STRIP SAFE: {path.name} ({strip_reason})")
             else:
                 preset = fr.effective_texture_preset(path, self.cfg, self.texture_preset_overrides)
+                if self.cfg.get('size_routing_enabled'):
+                    self.log(f'Custom size routing: {path.name}; original={fr._image_dimensions_fast(path)}; effective={preset}; original alpha preserved')
                 workflow_profile = fr.find_workflow_profile_exact(preset)
                 task_type = str((workflow_profile or {}).get("task_type") or "standard")
 
@@ -843,6 +899,8 @@ def _patch_worker(fr):
             if not backend.get("enabled", True):
                 raise RuntimeError(f"Processing backend is disabled: {backend.get('name', backend_id)}")
             backend_kind = str(backend.get("type") or "comfyui").lower()
+            if workflow_profile.get('id')=='fruitful_seed' and backend_kind!='comfyui':
+                raise fr.WorkflowValidationError('Fruitful Seed requires the ComfyUI backend')
             if backend_kind == "comfyui":
                 validation = fr.validate_comfy_api_workflow(
                     workflow_profile.get("api_path") or "",
@@ -858,7 +916,10 @@ def _patch_worker(fr):
                     "save_node": str(workflow_profile.get("save_node") or ""),
                 }
             output_scale = max(1, int(float(workflow_profile.get("output_scale") or 4)))
+            if (workflow_profile.get('native_size_only') or workflow_profile.get('id') == 'fruitful_seed') and output_scale != 4:
+                raise fr.WorkflowValidationError('Fruitful Seed requires its native 4x output scale')
             source_size = fr.validate_image_file(path, label="source texture")
+            source_version = hashlib.sha256(path.read_bytes()).hexdigest()
             expected_final_size = (
                 (source_size[0] * output_scale, source_size[1] * output_scale)
                 if source_size else None
@@ -867,33 +928,91 @@ def _patch_worker(fr):
             self.stats["current_faithfulness_preset"] = preset
             self.stats["current_task_type"] = task_type
             self.log(f"Processing: {path.name} [{preset}]")
+            resolved_path = str(path.resolve())
+            force_recreate = resolved_path in getattr(self, "force_recreate_paths", set())
+            detail_style, material_type = fr.effective_material_detail_settings(
+                path, self.cfg, getattr(self, "texture_material_overrides", None))
+            selected_detail = getattr(self, "forced_selected_detail_settings", {}).get(resolved_path)
+            if selected_detail is not None:
+                if selected_detail.get("style") in fr.DETAIL_STYLE_OPTIONS:
+                    detail_style = selected_detail["style"]
+                if selected_detail.get("material") in fr.MATERIAL_TYPE_OPTIONS:
+                    material_type = selected_detail["material"]
+            if detail_style != 'Faithful':
+                self.log('Legacy material override retained for reference; live output uses recovery. Use Material Lab for reviewed material changes.')
+            detail_style = 'Faithful'
+            alpha_info = texture_core.transparency_info(path, material_type)
+            recovery_profile=workflow_profile
+            if workflow_profile.get('id') in ('strong_believer','midway') and backend_kind!='comfyui':
+                recovery_profile=dict(workflow_profile,id='')
+            alpha_info = texture_core.surface_for_profile(recovery_profile, alpha_info)
+            thin_recovery = texture_fidelity.thin_recovery(recovery_profile,alpha_info)
+            small_recovery = texture_fidelity.small_native_recovery(recovery_profile,alpha_info)
+            stencil = texture_stencil.detect(path,recovery_profile,alpha_info)
+            if stencil:
+                thin_recovery=False
+                small_recovery=False
+                stencil['alpha_workflow_sha256']=fr.workflow_file_fingerprint(fr.APP_DIR/'workflows/Faithful_Alpha_Workflow_API.json')
+            alpha_route = texture_core.alpha_route(workflow_profile,alpha_info)
+            if thin_recovery or stencil or backend_kind != 'comfyui':
+                alpha_route['mode']='source'
+            processed_alpha = alpha_route['mode']=='processed-workflow'
+            native_only = bool(workflow_profile.get('native_size_only',False))
+            target_policy = fr.effective_target_resolution_policy(
+                path, self.cfg, getattr(self, "texture_resolution_overrides", None))
+            if target_policy in ('6x','8x') and backend_kind!='comfyui':
+                raise ValueError('6x/8x output requires the ComfyUI learned-SR backend; existing output preserved')
+            if alpha_info['effect_safe'] and target_policy == 'Auto':
+                target_policy = 'Keep current (4x)'
+            explicit_4k = (getattr(self, "texture_resolution_overrides", {}).get(
+                fr.texture_override_key(path, self.cfg.get("dump_folder", ""))) == "4K")
+            if native_only and target_policy not in ('6x','8x'):
+                if target_policy!='Workflow native (4x)':
+                    self.log('Fruitful Seed uses native 4x; no extra SR/resizing pass is added')
+                target_policy='Workflow native (4x)'
+                explicit_4k=False
+            self.log(f"Effective detail: {detail_style} / {material_type}; resolution={target_policy}; "
+                     f"force-recreate={'yes' if force_recreate else 'no'}; "
+                     f"selected-override={'yes' if selected_detail is not None else 'no'}")
+            if force_recreate:
+                self.log(f"FORCE RECREATE: {path.name} -> {out_path} "
+                         "(bypassing cache; old output kept until successful save)")
 
-            if self.cfg.get("ignore_existing_silently", True) and out_path.exists() and not self.cfg.get("overwrite", False):
+            if (not force_recreate and self.cfg.get("ignore_existing_silently", True)
+                    and out_path.exists() and not self.cfg.get("overwrite", False)):
                 return "ignored_existing"
 
             self.stats["backend_name"] = backend.get("name", "Backend")
 
-            alpha_route = {
-                "enabled": bool(alpha and self.cfg.get("enable_separate_alpha_workflow", False)),
-                "preserve_alpha": bool(alpha),
-                "invert": bool(self.cfg.get("alpha_workflow_invert_output", False)),
-                "resize": str(self.cfg.get("alpha_resize_method", "nearest")),
-                "edge_bleed": bool(self.cfg.get("fix_alpha_edge_bleed", False)),
-                "edge_iterations": int(self.cfg.get("alpha_bleed_iterations", 1) or 1),
-                "edge_threshold": int(self.cfg.get("alpha_edge_threshold", 32) or 32),
-            }
-            if alpha_route["enabled"]:
-                alpha_path = Path(str(self.cfg.get("alpha_workflow_api_json") or ""))
-                alpha_route.update({
-                    "api_sha256": fr.workflow_file_fingerprint(alpha_path),
-                    "load_node": str(self.cfg.get("alpha_load_image_node_id", "1")),
-                    "save_node": str(self.cfg.get("alpha_save_image_node_id", "5")),
-                })
-                alpha_backend_for_key = find_backend_profile(
-                    fr, self.cfg.get("alpha_backend_id") or backend.get("id"), self.cfg
-                )
-                alpha_route["backend"] = backend_fingerprint(alpha_backend_for_key)
-
+            # Modify a private *in-memory* copy of the validated Comfy graph.
+            # The original JSON remains untouched, so other games retain their
+            # normal Clean Heart / Strong Believer settings.
+            workflow_override = None
+            if stencil:
+                workflow_override = texture_stencil.alpha_only_workflow(workflow_profile)
+                self.log('White logo recovery: existing Separate Alpha only; white color reconstructed from source encoding, no SeedVR2 glyph redraw')
+            elif thin_recovery:
+                thin_model=('4x-UltraSharpV2.safetensors' if workflow_profile.get('id')=='strong_believer' else 'RealESRGAN_x4plus.safetensors')
+                workflow_override = fr.make_detail_sr_api_workflow(thin_model)
+                self.log('Thin texture recovery: non-diffusion 4x SR + original alpha; sampler bypassed to preserve source texels')
+            elif small_recovery:
+                workflow_override = fr.make_detail_sr_api_workflow('4x-UltraSharpV2.safetensors')
+                self.log('Strong Believer small texture: native 4x SR + original alpha; low-resolution VAE roundtrip bypassed')
+            elif workflow_profile.get('id')=='fruitful_seed' and not alpha_info['effect_safe'] and not processed_alpha:
+                workflow_override = fruitful_rgb_only_workflow(workflow_profile)
+                self.log('Fruitful Seed: official SeedVR2 RGB, input/latent noise=0, automatic 4x; original opacity retained')
+            elif (alpha and not alpha_info['effect_safe'] and backend_kind == 'comfyui' and not strip
+                  and (not processed_alpha or workflow_profile.get('id') in ('midway','strong_believer'))):
+                workflow_override = fr.make_detail_sr_api_workflow(fr.sr_upscale_model_from_workflow(workflow_profile))
+                if output_scale != 4:
+                    raise ValueError('Safe cutout SR requires a 4x workflow profile')
+                self.log('Binary cutout: learned RGB SR; opacity handled independently')
+            if processed_alpha and workflow_profile.get('id') in ('midway','strong_believer'):
+                from separate_alpha_workflow import attach
+                if workflow_override is None:
+                    workflow_override = json.loads(Path(workflow_profile['api_path']).read_text(encoding='utf-8-sig'))
+                workflow_override = attach(workflow_override, workflow_profile.get('load_node','1'), workflow_profile.get('save_node','4'))
+                self.log(preset + ': existing Separate Alpha workflow attached after RGB recovery')
             digest = fr.sha1_file(path) if self.cfg.get("enable_hash_cache", True) else None
             if digest:
                 route_fingerprint = {
@@ -903,14 +1022,39 @@ def _patch_worker(fr):
                     "task_type": task_type,
                     "strip_padding": str(self.cfg.get("n64_strip_padding_pixels", 16)) if strip else "",
                     "alpha": alpha_route,
+                    "source_detail_floor": texture_fidelity.VERSION,
+                    "extra_sr_failure_policy": 'refuse-resize-only-v2' if target_policy!='Workflow native (4x)' else 'native',
+                    "thin_recovery": thin_recovery,
+                    "small_recovery": small_recovery,
+                    "white_stencil": stencil,
+                    "material_recovery_v3": {"style": detail_style, "material": material_type,
+                                             "small_boost": bool(self.cfg.get("small_texture_detail_boost", True)),
+                                             "structure_lock": bool(self.cfg.get("preserve_material_structure", False)),
+                                             "edge_guided_contours": bool(self.cfg.get("edge_guided_contours", False))},
+                    "output_resolution_v3": {"policy": target_policy,
+                                             "explicit_4k": explicit_4k,
+                                             "min4k": self.cfg.get("min_source_size_for_4k", 256),
+                                             "sr_budget": self.cfg.get("max_ai_super_resolution_pixels", 16777216)},
                 }
                 digest = hashlib.sha256(
                     (digest + "|" + json.dumps(route_fingerprint, sort_keys=True)).encode("utf-8")
                 ).hexdigest()
 
-            if digest and self.restore_from_cache_if_possible(digest, out_path):
+            cache_path = self.cache_file_for_hash(digest) if digest else None
+            if cache_path and cache_path.is_file() and not force_recreate:
                 try:
-                    fr.validate_image_file(out_path, expected_final_size, label="cached output")
+                    # Validate the cache BEFORE committing it over any existing output.
+                    cached_expected = fr.target_output_dimensions(source_size, expected_final_size, target_policy,
+                        int(self.cfg.get('min_source_size_for_4k', 256)), force_4k=explicit_4k)
+                    fr.validate_image_file(cache_path, cached_expected, label="cached output")
+                    texture_core.validate_route_alpha(path, cache_path,alpha_route)
+                    if stencil:
+                        texture_stencil.validate(cache_path,stencil)
+                    if recovery_profile.get('id') in texture_core.DETAIL_RECOVERY_PROFILES and not alpha_info['effect_safe']:
+                        texture_fidelity.validate(path,cache_path,strict=thin_recovery or small_recovery)
+                    if hashlib.sha256(path.read_bytes()).hexdigest() != source_version:
+                        raise ValueError('Dump changed while checking cached replacement')
+                    self.restore_from_cache_if_possible(digest, out_path)
                     self.stats["current_output_path"] = str(out_path)
                     self.stats["current_texture_stage"] = "Restored from cache"
                     entry = self.cache_index.setdefault(digest, {})
@@ -927,13 +1071,12 @@ def _patch_worker(fr):
                 except Exception as exc:
                     self.log(f"Discarding invalid cache entry for {path.name}: {exc}")
                     self.stats["cache_hits"] = max(0, self.stats.get("cache_hits", 0) - 1)
-                    out_path.unlink(missing_ok=True)
                     cache_file = self.cache_file_for_hash(digest)
                     cache_file.unlink(missing_ok=True)
                     self.cache_index.pop(digest, None)
                     fr.save_cache_index(self.cache_index)
 
-            if out_path.exists() and not self.cfg.get("overwrite", False):
+            if not force_recreate and out_path.exists() and not self.cfg.get("overwrite", False):
                 return "skip_exists"
 
             logged_routes = getattr(self, "_logged_workflow_routes", set())
@@ -953,92 +1096,90 @@ def _patch_worker(fr):
                 self._logged_workflow_routes = logged_routes
 
             self.stats["current_texture_stage"] = f"Waiting for {backend.get('name', 'backend')} / VRAM"
-            self.wait_for_comfy_online(backend)
-            self.wait_for_vram_budget()
+            if not alpha_info['effect_safe']:
+                self.wait_for_comfy_online(backend)
+                self.wait_for_vram_budget()
             if self.stop_event.is_set():
                 return "stopped"
 
             self.stats["current_texture_stage"] = f"Processing RGB via {backend.get('name', 'backend')}"
-            self.stats["comfy_jobs"] += 1
-            if task_type == "n64_strip_safe":
+            self.stats["comfy_jobs"] += int(not alpha_info["effect_safe"])
+            if alpha_info["effect_safe"]:
+                self.log("Protected effect: deterministic recovery, no ComfyUI job submitted")
+            elif task_type == "n64_strip_safe":
                 self.log("N64 Strip Safe: conservative non-diffusion workflow submitted")
+            elif stencil:
+                self.log(f'{preset}: white stencil alpha SR submitted; source color/opacity convention preserved')
+            elif thin_recovery:
+                self.log(f'{preset}: conservative thin-texture SR submitted (no sampler)')
+            elif small_recovery:
+                self.log('Strong Believer: small texture native SR submitted (no VAE/sampler)')
+            elif workflow_profile.get('id')=='fruitful_seed':
+                self.log('Fruitful Seed: native SeedVR2 RGB submitted; alpha=' + alpha_route['mode'])
+            elif processed_alpha:
+                self.log(preset + ': RGB recovery + existing Separate Alpha workflow submitted')
             elif preset in fr.BUILTIN_WORKFLOW_PROFILE_NAMES:
                 self.log(f"{preset}: ControlNet + KSampler RGB job submitted")
             else:
                 self.log(f"{preset}: RGB workflow job submitted")
 
-            temp_png = run_backend_workflow_to_file(
-                fr, backend, workflow_profile, processing_input,
-                f"faithful_auto/{path.stem}", int(self.cfg.get("timeout_seconds", 900)), task_type,
-            )
+            if alpha_info['effect_safe']:
+                temp_png = fr.TEMP_DIR / ('effect_' + uuid.uuid4().hex + '.png')
+                texture_core.resize_effect(path, temp_png, expected_final_size)
+                self.log('Protected effect (soft opacity or luminance glow): original color/alpha, no diffusion or learned alpha')
+            else:
+                temp_png = run_backend_workflow_to_file(
+                    fr, backend, workflow_profile, processing_input,
+                    f"faithful_auto/{path.stem}", int(self.cfg.get("timeout_seconds", 900)), task_type,
+                    workflow_override=workflow_override,
+                )
             temporary_paths.append(Path(temp_png))
-            if strip:
+            if stencil:
+                texture_stencil.compose(temp_png,stencil,source=path)
+                texture_stencil.validate(temp_png,stencil)
+            if strip and not alpha_info['effect_safe']:
                 crop_strip_output(fr, temp_png, strip_info, output_scale)
             fr.validate_image_file(temp_png, expected_final_size, label=f"{preset} workflow output")
-
-            if alpha:
-                if strip:
-                    fr.reattach_alpha(path, temp_png, "nearest", "original", 0.0)
-                elif self.cfg.get("enable_separate_alpha_workflow", False) and self.cfg.get("alpha_workflow_api_json"):
-                    try:
-                        alpha_path = Path(str(self.cfg.get("alpha_workflow_api_json", "")))
-                        alpha_backend = find_backend_profile(
-                            fr, self.cfg.get("alpha_backend_id") or backend.get("id"), self.cfg
-                        )
-                        if not alpha_backend.get("enabled", True):
-                            raise RuntimeError(f"Alpha backend is disabled: {alpha_backend.get('name')}")
-                        alpha_kind = str(alpha_backend.get("type") or "comfyui").lower()
-                        if alpha_kind == "comfyui":
-                            alpha_validation = fr.validate_alpha_comfy_api_workflow(
-                                alpha_path,
-                                self.cfg.get("alpha_load_image_node_id", "1"),
-                                self.cfg.get("alpha_save_image_node_id", "5"),
-                                require_reachable=True,
-                            )
-                            alpha_load = alpha_validation["load_node"]
-                            alpha_save = alpha_validation["save_node"]
-                        else:
-                            alpha_load = str(self.cfg.get("alpha_load_image_node_id", ""))
-                            alpha_save = str(self.cfg.get("alpha_save_image_node_id", ""))
-                        alpha_profile = {
-                            "id": "alpha", "name": "Alpha", "api_path": str(alpha_path),
-                            "ui_path": "", "load_node": alpha_load,
-                            "save_node": alpha_save, "output_scale": output_scale,
-                        }
-                        self.stats["current_texture_stage"] = "Processing separate alpha"
-                        self.stats["comfy_jobs"] += 1
-                        alpha_temp_png = run_backend_workflow_to_file(
-                            fr, alpha_backend, alpha_profile, path, f"alpha_auto/{path.stem}",
-                            int(self.cfg.get("timeout_seconds", 900)), "alpha",
-                        )
-                        temporary_paths.append(Path(alpha_temp_png))
-                        fr.validate_image_file(alpha_temp_png, expected_final_size, label="alpha workflow output")
-                        fr.apply_alpha_image_to_rgba(
-                            temp_png, alpha_temp_png,
-                            bool(self.cfg.get("alpha_workflow_invert_output", False)),
-                            reference_alpha_path=path,
-                        )
-                        self.log("Alpha workflow: validated and applied alpha output")
-                    except Exception as exc:
-                        self.log(f"Alpha workflow ERROR: {exc} -> original alpha restored")
-                        fr.reattach_alpha(path, temp_png, "nearest", "original", 0.0)
-                else:
-                    fr.reattach_alpha(path, temp_png, "nearest", "original", 0.0)
-
-                if self.cfg.get("fix_alpha_edge_bleed", False):
-                    fr.alpha_edge_bleed_png(
-                        temp_png,
-                        int(self.cfg.get("alpha_bleed_iterations", 1)),
-                        int(self.cfg.get("alpha_edge_threshold", 32)),
-                    )
-
             fr.validate_image_file(temp_png, expected_final_size, label="final processed texture")
+            if task_type == "standard" and backend_kind == "comfyui" and (not native_only or target_policy in ('6x','8x')):
+                self.stats["current_texture_stage"] = "Enhancing output resolution"
+                def optional_sr(base_image, requested_preset):
+                    model_name = fr.sr_upscale_model_from_workflow(workflow_profile)
+                    detail_api = fr.make_detail_sr_api_workflow(model_name)
+                    return fr.run_comfy_image_workflow_to_file(
+                        str(backend.get("api_url") or ""), detail_api, base_image,
+                        "1", "4", f"faithful_auto/detail_sr/{path.stem}",
+                        int(self.cfg.get("timeout_seconds", 900)),
+                        str(backend.get("start_file") or ""))
+                sr_meta = fr.perform_optional_detail_super_resolution(
+                    temp_png, source_size, target_policy, preset, self.cfg,
+                    run_sr=None if alpha_info['effect_safe'] or stencil else optional_sr, logger=self.log, force_4k=explicit_4k)
+                expected_final_size = tuple(sr_meta["size"])
+                self.log(f"Output resolution [{target_policy}]: "
+                         f"{expected_final_size[0]}x{expected_final_size[1]}; "
+                         f"additional AI detail={'yes' if sr_meta['ai_detail_pass'] else 'no'}")
             self.stats["current_texture_stage"] = "Saving enhanced texture"
+            # Restore original opacity for every profile, including Fruitful.
+            if alpha_info['effect_safe']:
+                texture_core.resize_effect(path, temp_png, expected_final_size)
+            texture_core.finalize_route_alpha(path,temp_png,alpha_route)
+            if stencil:
+                texture_stencil.compose(temp_png,stencil,source=path)
+                texture_stencil.validate(temp_png,stencil)
+            if recovery_profile.get('id') in texture_core.DETAIL_RECOVERY_PROFILES and not alpha_info['effect_safe']:
+                fidelity = texture_fidelity.enforce(path,temp_png,allow_source_recovery=thin_recovery or small_recovery,log=self.log,
+                                                    preserve_candidate_alpha=processed_alpha)
+                self.log('Source detail guard: '+fidelity)
+            if processed_alpha:
+                self.log(f'{preset}: processed Separate Alpha retained at save; no original-mask replacement')
+            if hashlib.sha256(path.read_bytes()).hexdigest() != source_version:
+                raise ValueError('Dump changed while processing; existing output preserved, retry this texture')
             fr.atomic_save_processed_image(temp_png, out_path)
             fr.validate_image_file(out_path, expected_final_size, label="saved texture")
             self.stats["current_output_path"] = str(out_path)
             self.stats["current_texture_stage"] = "Done"
-            self.log(f"Saved output: {out_path.name}")
+            self.log(f"Saved output: {out_path} (style={detail_style}, material={material_type})")
+            saved_successfully = True
 
             if digest:
                 cache_file = self.cache_file_for_hash(digest)
@@ -1061,6 +1202,14 @@ def _patch_worker(fr):
         finally:
             for temporary in reversed(temporary_paths):
                 try:
+                    fr.finalize_comfy_temp_output(
+                        temporary,
+                        delete=bool(saved_successfully and self.cfg.get("auto_delete_comfy_outputs_after_save", False)),
+                        logger=self.log,
+                    )
+                except Exception:
+                    pass
+                try:
                     Path(temporary).unlink(missing_ok=True)
                 except Exception:
                     pass
@@ -1069,96 +1218,30 @@ def _patch_worker(fr):
 
 
 # ---------------------------------------------------------------------------
-# On-demand Clean Heart / Strong Believer comparison
+# On-demand comparison of the three bundled modes
 # ---------------------------------------------------------------------------
 
-def _comparison_alpha_route(fr, cfg, alpha, rgb_backend):
-    route = {
-        "enabled": bool(alpha and cfg.get("enable_separate_alpha_workflow", False)),
-        "preserve_alpha": bool(alpha),
-        "invert": bool(cfg.get("alpha_workflow_invert_output", False)),
-        "resize": str(cfg.get("alpha_resize_method", "nearest")),
-        "edge_bleed": bool(cfg.get("fix_alpha_edge_bleed", False)),
-        "edge_iterations": int(cfg.get("alpha_bleed_iterations", 1) or 1),
-        "edge_threshold": int(cfg.get("alpha_edge_threshold", 32) or 32),
-    }
-    if route["enabled"]:
-        alpha_path = Path(str(cfg.get("alpha_workflow_api_json") or ""))
-        alpha_backend = find_backend_profile(
-            fr, cfg.get("alpha_backend_id") or rgb_backend.get("id"), cfg
-        )
-        route.update({
-            "api_sha256": fr.workflow_file_fingerprint(alpha_path),
-            "load_node": str(cfg.get("alpha_load_image_node_id", "1")),
-            "save_node": str(cfg.get("alpha_save_image_node_id", "5")),
-            "backend": backend_fingerprint(alpha_backend),
-        })
-    return route
+def fruitful_rgb_only_workflow(profile):
+    """Native RGB branch, with continuous opacity attached at final save.
 
-
-def _comparison_alpha_file(fr, source_path, cfg, output_scale, rgb_backend, source_digest, log):
-    """Return a validated alpha-workflow output, reusing a route-specific cache."""
-    alpha_path = Path(str(cfg.get("alpha_workflow_api_json") or ""))
-    alpha_backend = find_backend_profile(
-        fr, cfg.get("alpha_backend_id") or rgb_backend.get("id"), cfg
-    )
-    if not alpha_backend.get("enabled", True):
-        raise RuntimeError(f"Alpha backend is disabled: {alpha_backend.get('name', 'Alpha backend')}")
-    alpha_kind = str(alpha_backend.get("type") or "comfyui").lower()
-    if alpha_kind == "comfyui":
-        validation = fr.validate_alpha_comfy_api_workflow(
-            alpha_path,
-            cfg.get("alpha_load_image_node_id", "1"),
-            cfg.get("alpha_save_image_node_id", "5"),
-            require_reachable=True,
-        )
-        alpha_load = validation["load_node"]
-        alpha_save = validation["save_node"]
-    else:
-        alpha_load = str(cfg.get("alpha_load_image_node_id", ""))
-        alpha_save = str(cfg.get("alpha_save_image_node_id", ""))
-    alpha_profile = {
-        "id": "alpha", "name": "Alpha", "api_path": str(alpha_path),
-        "ui_path": "", "load_node": alpha_load, "save_node": alpha_save,
-        "output_scale": output_scale,
-    }
-    alpha_semantic = {
-        "purpose": "mode-comparison-alpha-v1",
-        "pipeline": getattr(fr, "PROCESSING_PIPELINE_VERSION", _UNIVERSAL_LAYER_VERSION),
-        "source": source_digest,
-        "workflow": fr.workflow_file_fingerprint(alpha_path),
-        "load_node": str(alpha_load), "save_node": str(alpha_save),
-        "backend": backend_fingerprint(alpha_backend),
-        "scale": int(output_scale),
-        "invert": bool(cfg.get("alpha_workflow_invert_output", False)),
-    }
-    alpha_digest = hashlib.sha256(
-        json.dumps(alpha_semantic, sort_keys=True).encode("utf-8")
-    ).hexdigest()
-    cache_file = fr.CACHE_DIR / f"compare_alpha_{alpha_digest}.png"
-    expected = None
-    size = fr.validate_image_file(source_path, label="comparison source")
-    if size:
-        expected = (size[0] * int(output_scale), size[1] * int(output_scale))
-    if cache_file.is_file():
-        try:
-            fr.validate_image_file(cache_file, expected, label="cached comparison alpha")
-            return cache_file, True
-        except Exception:
-            cache_file.unlink(missing_ok=True)
-    if log:
-        log("Comparison: generating shared Alpha preview")
-    temp = run_backend_workflow_to_file(
-        fr, alpha_backend, alpha_profile, source_path,
-        f"faithful_compare/alpha_{Path(source_path).stem}",
-        int(cfg.get("timeout_seconds", 900)), "alpha",
-    )
-    try:
-        fr.validate_image_file(temp, expected, label="comparison alpha workflow output")
-        fr.atomic_copy_file(temp, cache_file)
-        return cache_file, False
-    finally:
-        Path(temp).unlink(missing_ok=True)
+    Prune unused alpha nodes so this job neither runs nor loads the alpha model.
+    No RGB processing parameters are changed.
+    """
+    graph = json.loads(Path(profile['api_path']).read_text(encoding='utf-8-sig'))
+    save = str(profile.get('save_node') or '4')
+    if graph.get('11',{}).get('class_type') not in ('SeedVR2PostProcessing', 'SeedVR2VideoUpscaler'):
+        raise ValueError('Fruitful Seed original-alpha route requires SeedVR2 RGB node 11')
+    graph[save]['inputs']['images'] = ['11',0]
+    needed = set()
+    def visit(key):
+        if key in needed:
+            return
+        needed.add(key)
+        for value in graph[key].get('inputs',{}).values():
+            if isinstance(value,list) and len(value)==2 and str(value[0]) in graph:
+                visit(str(value[0]))
+    visit(save)
+    return {key:node for key,node in graph.items() if key in needed}
 
 
 def generate_mode_comparison_output(fr, source_path, cfg, preset, force=False, log=None):
@@ -1166,14 +1249,16 @@ def generate_mode_comparison_output(fr, source_path, cfg, preset, force=False, l
 
     The result is written only to the global hash cache. It never touches the
     game's Load folder, processed log, queue, per-texture override or current
-    output. The route fingerprint matches production processing, so an existing
-    valid production cache can be reused and a generated comparison can later be
-    reused by normal processing.
+    output. Comparison caches include the profile and opacity policy; they are
+    separate from production caches that also include output-resolution policy.
     """
+    cfg = texture_core.normalize_settings(cfg)
+    # Comparison labels name actual workflows; never divert by the live size rule.
+    cfg['size_routing_enabled'] = False
     source_path = Path(source_path)
     if not source_path.is_file():
         raise FileNotFoundError(f"Texture no longer exists: {source_path}")
-    if preset not in ("Clean Heart", "Strong Believer"):
+    if preset not in fr.BUILTIN_WORKFLOW_PROFILE_NAMES:
         raise ValueError(f"Unsupported comparison mode: {preset}")
 
     workflow_profile = fr.find_workflow_profile_exact(preset)
@@ -1187,7 +1272,21 @@ def generate_mode_comparison_output(fr, source_path, cfg, preset, force=False, l
         raise RuntimeError(f"Processing backend is disabled: {backend.get('name', 'Backend')}")
 
     backend_kind = str(backend.get("type") or "comfyui").lower()
-    if backend_kind == "comfyui":
+    if workflow_profile.get('id')=='fruitful_seed' and backend_kind!='comfyui':
+        raise fr.WorkflowValidationError('Fruitful Seed requires the ComfyUI backend')
+    info = texture_core.transparency_info(source_path, fr.effective_material_detail_settings(source_path, cfg)[1])
+    recovery_profile=workflow_profile
+    if workflow_profile.get('id') in ('strong_believer','midway') and backend_kind!='comfyui':
+        recovery_profile=dict(workflow_profile,id='')
+    info = texture_core.surface_for_profile(recovery_profile, info)
+    thin_recovery = texture_fidelity.thin_recovery(recovery_profile,info)
+    small_recovery = texture_fidelity.small_native_recovery(recovery_profile,info)
+    stencil = texture_stencil.detect(source_path,recovery_profile,info)
+    if stencil:
+        thin_recovery=False
+        small_recovery=False
+        stencil['alpha_workflow_sha256']=fr.workflow_file_fingerprint(fr.APP_DIR/'workflows/Faithful_Alpha_Workflow_API.json')
+    if backend_kind == 'comfyui' and not info['effect_safe']:
         fr.validate_comfy_api_workflow(
             workflow_profile.get("api_path") or "",
             workflow_profile.get("load_node") or "1",
@@ -1208,6 +1307,8 @@ def generate_mode_comparison_output(fr, source_path, cfg, preset, force=False, l
             )
 
     output_scale = max(1, int(float(workflow_profile.get("output_scale") or 4)))
+    if (workflow_profile.get('native_size_only') or workflow_profile.get('id') == 'fruitful_seed') and output_scale != 4:
+        raise fr.WorkflowValidationError('Fruitful Seed requires its native 4x output scale')
     source_size = fr.validate_image_file(source_path, label="comparison source texture")
     expected_size = (
         (source_size[0] * output_scale, source_size[1] * output_scale)
@@ -1215,7 +1316,9 @@ def generate_mode_comparison_output(fr, source_path, cfg, preset, force=False, l
     )
     alpha = bool(cfg.get("preserve_alpha", True) and fr.has_alpha(source_path))
     source_digest = fr.sha1_file(source_path)
-    alpha_route = _comparison_alpha_route(fr, cfg, alpha, backend)
+    alpha_route = texture_core.alpha_route(workflow_profile, info)
+    if thin_recovery or stencil or backend_kind != 'comfyui':
+        alpha_route['mode']='source'
     route_fingerprint = {
         "pipeline": getattr(fr, "PROCESSING_PIPELINE_VERSION", _UNIVERSAL_LAYER_VERSION),
         "workflow": fr.workflow_profile_fingerprint(workflow_profile),
@@ -1223,6 +1326,10 @@ def generate_mode_comparison_output(fr, source_path, cfg, preset, force=False, l
         "task_type": task_type,
         "strip_padding": "",  # CH/SB comparison intentionally bypasses hidden N64 Strip Safe.
         "alpha": alpha_route,
+        "source_detail_floor": texture_fidelity.VERSION,
+        "thin_recovery": thin_recovery,
+        "small_recovery": small_recovery,
+        "white_stencil": stencil,
     }
     digest = hashlib.sha256(
         (source_digest + "|" + json.dumps(route_fingerprint, sort_keys=True)).encode("utf-8")
@@ -1232,6 +1339,11 @@ def generate_mode_comparison_output(fr, source_path, cfg, preset, force=False, l
     if cache_file.is_file() and not force:
         try:
             fr.validate_image_file(cache_file, expected_size, label=f"cached {preset} comparison")
+            texture_core.validate_route_alpha(source_path, cache_file, alpha_route)
+            if stencil:
+                texture_stencil.validate(cache_file,stencil)
+            if recovery_profile.get('id') in texture_core.DETAIL_RECOVERY_PROFILES and not info['effect_safe']:
+                texture_fidelity.validate(source_path,cache_file,strict=thin_recovery or small_recovery)
             return {
                 "path": cache_file, "cache_hit": True, "preset": preset,
                 "output_scale": output_scale, "alpha_fallback": False,
@@ -1244,41 +1356,44 @@ def generate_mode_comparison_output(fr, source_path, cfg, preset, force=False, l
     try:
         if log:
             log(f"Comparison: generating {preset}")
-        temp_png = run_backend_workflow_to_file(
-            fr, backend, workflow_profile, source_path,
-            f"faithful_compare/{preset.replace(' ', '_').lower()}_{source_path.stem}",
-            int(cfg.get("timeout_seconds", 900)), task_type,
-        )
+        if info['effect_safe']:
+            temp_png = fr.TEMP_DIR / ('effect_compare_' + uuid.uuid4().hex + '.png')
+            texture_core.resize_effect(source_path, temp_png, expected_size)
+        else:
+            if stencil:
+                override = texture_stencil.alpha_only_workflow(workflow_profile)
+            elif thin_recovery:
+                thin_model=('4x-UltraSharpV2.safetensors' if workflow_profile.get('id')=='strong_believer' else 'RealESRGAN_x4plus.safetensors')
+                override = fr.make_detail_sr_api_workflow(thin_model)
+            elif small_recovery:
+                override = fr.make_detail_sr_api_workflow('4x-UltraSharpV2.safetensors')
+            elif workflow_profile.get('id')=='fruitful_seed' and alpha_route['mode']!='processed-workflow':
+                override = fruitful_rgb_only_workflow(workflow_profile)
+            else:
+                override = (fr.make_detail_sr_api_workflow(fr.sr_upscale_model_from_workflow(workflow_profile))
+                            if alpha and (workflow_profile.get('id')!='fruitful_seed' or alpha_route['mode']!='processed-workflow') else None)
+            if alpha_route['mode']=='processed-workflow' and workflow_profile.get('id') in ('midway','strong_believer'):
+                from separate_alpha_workflow import attach
+                if override is None:
+                    override = json.loads(Path(workflow_profile['api_path']).read_text(encoding='utf-8-sig'))
+                override = attach(override, workflow_profile.get('load_node','1'), workflow_profile.get('save_node','4'))
+            temp_png = run_backend_workflow_to_file(
+                fr, backend, workflow_profile, source_path,
+                f"faithful_compare/{preset.replace(' ', '_').lower()}_{source_path.stem}",
+                int(cfg.get("timeout_seconds", 900)), task_type, workflow_override=override,
+            )
         temp_png = Path(temp_png)
         temporary.append(temp_png)
+        if stencil:
+            texture_stencil.compose(temp_png,stencil,source=source_path)
+            texture_stencil.validate(temp_png,stencil)
         fr.validate_image_file(temp_png, expected_size, label=f"{preset} comparison workflow output")
 
-        if alpha:
-            if cfg.get("enable_separate_alpha_workflow", False) and cfg.get("alpha_workflow_api_json"):
-                try:
-                    alpha_file, _alpha_cache_hit = _comparison_alpha_file(
-                        fr, source_path, cfg, output_scale, backend, source_digest, log
-                    )
-                    fr.apply_alpha_image_to_rgba(
-                        temp_png, alpha_file,
-                        bool(cfg.get("alpha_workflow_invert_output", False)),
-                        reference_alpha_path=source_path,
-                    )
-                except Exception as exc:
-                    alpha_fallback = True
-                    if log:
-                        log(f"Comparison Alpha fallback for {preset}: {exc}")
-                    fr.reattach_alpha(source_path, temp_png, "nearest", "original", 0.0)
-            else:
-                fr.reattach_alpha(source_path, temp_png, "nearest", "original", 0.0)
-            if cfg.get("fix_alpha_edge_bleed", False):
-                fr.alpha_edge_bleed_png(
-                    temp_png,
-                    int(cfg.get("alpha_bleed_iterations", 1)),
-                    int(cfg.get("alpha_edge_threshold", 32)),
-                )
-
         fr.validate_image_file(temp_png, expected_size, label=f"final {preset} comparison")
+        texture_core.finalize_route_alpha(source_path, temp_png, alpha_route)
+        if recovery_profile.get('id') in texture_core.DETAIL_RECOVERY_PROFILES and not info['effect_safe']:
+            texture_fidelity.enforce(source_path,temp_png,allow_source_recovery=thin_recovery or small_recovery,log=log,
+                                     preserve_candidate_alpha=alpha_route['mode']=='processed-workflow')
         fr.atomic_copy_file(temp_png, cache_file)
         fr.validate_image_file(cache_file, expected_size, label=f"saved {preset} comparison")
         return {
@@ -1356,6 +1471,7 @@ def validate_runtime_routes(fr, cfg, profile_dir):
         raise ValueError("Missing Dump folder.")
     if not load_text:
         raise ValueError("Missing Load folder.")
+    cfg = texture_core.normalize_settings(cfg)
     dump_folder = Path(dump_text)
     load_folder = Path(load_text)
     if not dump_folder.is_dir():
@@ -1390,6 +1506,8 @@ def validate_runtime_routes(fr, cfg, profile_dir):
         if not backend.get("enabled", True):
             raise ValueError(f"Workflow {profile.get('name')!r} uses disabled backend {backend.get('name')!r}.")
         kind = str(backend.get("type") or "comfyui").lower()
+        if profile.get('id') == 'fruitful_seed' and kind != 'comfyui':
+            raise fr.WorkflowValidationError('Fruitful Seed requires the ComfyUI backend')
         if kind == "comfyui":
             check = fr.validate_comfy_api_workflow(
                 profile.get("api_path") or "",
@@ -1409,27 +1527,10 @@ def validate_runtime_routes(fr, cfg, profile_dir):
             raise ValueError(f"Invalid output scale for {profile.get('name')}: {profile.get('output_scale')}") from exc
         if scale < 1:
             raise ValueError(f"Output scale must be at least 1 for {profile.get('name')}.")
+        if (profile.get('native_size_only') or profile.get('id') == 'fruitful_seed') and scale != 4:
+            raise fr.WorkflowValidationError('Fruitful Seed requires its native 4x output scale')
         validated.append((profile, backend, check))
 
-    if cfg.get("preserve_alpha", True) and cfg.get("enable_separate_alpha_workflow", False):
-        alpha_path = str(cfg.get("alpha_workflow_api_json") or "").strip()
-        if not alpha_path:
-            raise fr.WorkflowValidationError("Separate alpha workflow is enabled but no Alpha API file is selected.")
-        alpha_backend_id = str(cfg.get("alpha_backend_id") or active_backend_id)
-        alpha_backend = backend_by_id.get(alpha_backend_id)
-        if alpha_backend is None:
-            raise ValueError(f"Alpha workflow refers to missing backend {alpha_backend_id!r}.")
-        if not alpha_backend.get("enabled", True):
-            raise ValueError(f"Alpha workflow uses disabled backend {alpha_backend.get('name')!r}.")
-        if str(alpha_backend.get("type") or "comfyui").lower() == "comfyui":
-            fr.validate_alpha_comfy_api_workflow(
-                alpha_path,
-                cfg.get("alpha_load_image_node_id", "1"),
-                cfg.get("alpha_save_image_node_id", "5"),
-                require_reachable=True,
-            )
-        elif not str(alpha_backend.get("command_template") or "").strip():
-            raise ValueError(f"External alpha backend {alpha_backend.get('name')!r} has no command template.")
     return validated
 
 
@@ -1454,6 +1555,8 @@ def _patch_config_and_profile_loading(fr):
             cfg["n64_strip_workflow_profile"] = self.n64_strip_workflow_var.get() or "n64_strip_safe"
         if hasattr(self, "game_artwork_enabled_var"):
             cfg["game_artwork_enabled"] = bool(self.game_artwork_enabled_var.get())
+        if hasattr(self, "auto_delete_comfy_outputs_var"):
+            cfg["auto_delete_comfy_outputs_after_save"] = bool(self.auto_delete_comfy_outputs_var.get())
         if hasattr(self, "auto_restart_backend_var"):
             cfg["auto_restart_backend_when_offline"] = bool(self.auto_restart_backend_var.get())
             cfg["backend_restart_offline_grace_seconds"] = max(3, int(float(self.backend_restart_grace_var.get() or 15)))
@@ -1465,10 +1568,13 @@ def _patch_config_and_profile_loading(fr):
         if backend.get("type") == "comfyui":
             cfg["comfy_url"] = backend.get("api_url") or cfg.get("comfy_url")
             cfg["comfy_start_file"] = backend.get("start_file") or cfg.get("comfy_start_file")
-        return cfg
+        return texture_core.normalize_settings(cfg)
 
     def load_profile(self, name, save_current=True):
         result = original_load_profile(self, name, save_current)
+        self.cfg = texture_core.normalize_settings(self.cfg)
+        if hasattr(self, 'output_resolution_var'):
+            self.output_resolution_var.set(self.cfg.get('target_output_resolution', 'Workflow native (4x)'))
         settings = self.cfg
         if hasattr(self, "active_backend_id_var"):
             bid = settings.get("active_backend_id", "default_comfyui")
@@ -1505,6 +1611,7 @@ def _patch_config_and_profile_loading(fr):
     original_record = fr.V11App.profile_record_from_ui
     def profile_record(self):
         record = original_record(self)
+        record['settings'] = texture_core.persistable_settings(record.get('settings', {}))
         if hasattr(self, "profile_artwork_path_var"):
             record["artwork_path"] = self.profile_artwork_path_var.get().strip()
         existing = self.profile_data.get("profiles", {}).get(self.current_profile_name, {})
@@ -1522,6 +1629,7 @@ def _patch_settings_ui(fr):
     def build_workflows(self):
         _build_backend_manager(self, fr)
         original_workflows(self)
+        _build_comfy_storage_tools(self, fr)
         # Make the legacy card self-explanatory without removing backwards compatibility.
         try:
             for child in self.tab_workflows.winfo_children():
@@ -1607,6 +1715,110 @@ def _patch_settings_ui(fr):
     fr.V11App.build_processing_tab = build_processing
 
 
+def _format_bytes(value):
+    size = float(value or 0)
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if size < 1024 or unit == "TB":
+            return f"{size:.1f} {unit}" if unit != "B" else f"{int(size)} B"
+        size /= 1024
+
+
+def _active_comfy_start_file(self, fr):
+    try:
+        cfg = self.collect()
+        backend = find_backend_profile(fr, cfg.get("active_backend_id"), cfg)
+        if str(backend.get("type") or "").lower() == "comfyui":
+            return str(backend.get("start_file") or cfg.get("comfy_start_file") or "")
+    except Exception:
+        pass
+    return str(self.cfg.get("comfy_start_file") or "")
+
+
+def _build_comfy_storage_tools(self, fr):
+    card = self.section(self.tab_workflows, "ComfyUI Storage Cleanup")
+    self.auto_delete_comfy_outputs_var = fr.tk.BooleanVar(
+        value=bool(self.cfg.get("auto_delete_comfy_outputs_after_save", False))
+    )
+    fr.tk.Checkbutton(
+        card,
+        text="Delete Faithful Remaster ComfyUI output copies after the replacement texture is saved successfully",
+        variable=self.auto_delete_comfy_outputs_var,
+    ).pack(anchor="w", padx=12, pady=(7, 3))
+    fr.tk.Label(
+        card,
+        text=("Only Faithful Remaster folders/files are analyzed or removed. Emulator replacement textures and "
+              "unrelated ComfyUI work are never included."),
+        fg="#71b9d6", anchor="w", justify="left", wraplength=980,
+    ).pack(fill="x", padx=32, pady=(0, 6))
+    status_var = fr.tk.StringVar(value="Not analyzed yet.")
+    self.comfy_storage_status_var = status_var
+    fr.tk.Label(card, textvariable=status_var, fg="#9fb1bf", anchor="w", justify="left").pack(fill="x", padx=12, pady=4)
+    controls = fr.tk.Frame(card); controls.pack(fill="x", padx=12, pady=(3, 9))
+
+    def analyze():
+        start_file = _active_comfy_start_file(self, fr)
+        if not start_file:
+            return fr.messagebox.showerror("ComfyUI Storage", "Select and save the ComfyUI Start file first.")
+        status_var.set("Analyzing Faithful Remaster ComfyUI files…")
+        def worker():
+            try:
+                result = fr.analyze_faithful_comfy_storage(start_file)
+                kinds = result["by_type"]
+                text = (
+                    f"Faithful Remaster copies: {result['files']:,} files • {_format_bytes(result['bytes'])}  |  "
+                    f"output {_format_bytes(kinds['output']['bytes'])} • temp {_format_bytes(kinds['temp']['bytes'])} • "
+                    f"uploads {_format_bytes(kinds['input']['bytes'])}\n{result['root']}"
+                )
+                self.after(0, lambda: status_var.set(text))
+            except Exception as exc:
+                error_text = str(exc)
+                self.after(0, lambda text=error_text: fr.messagebox.showerror("ComfyUI Storage", text))
+                self.after(0, lambda: status_var.set("Analysis failed."))
+        threading.Thread(target=worker, daemon=True).start()
+
+    def cleanup():
+        if self.worker_thread and self.worker_thread.is_alive():
+            return fr.messagebox.showinfo("ComfyUI Storage", "Stop Watching before cleaning old ComfyUI copies.")
+        start_file = _active_comfy_start_file(self, fr)
+        try:
+            result = fr.analyze_faithful_comfy_storage(start_file)
+        except Exception as exc:
+            return fr.messagebox.showerror("ComfyUI Storage", str(exc))
+        if not result["files"]:
+            status_var.set("No Faithful Remaster ComfyUI copies found.")
+            return fr.messagebox.showinfo("ComfyUI Storage", "No Faithful Remaster generated copies were found.")
+        prompt = (
+            "Delete old Faithful Remaster copies from ComfyUI?\n\n"
+            f"Files: {result['files']:,}\nSize: {_format_bytes(result['bytes'])}\n\n"
+            "This deletes only Faithful Remaster output/temp folders and Faithful Remaster-named uploads.\n"
+            "It will NOT delete emulator replacement textures or unrelated ComfyUI files."
+        )
+        if not fr.messagebox.askyesno("Confirm safe ComfyUI cleanup", prompt):
+            return
+        try:
+            removed = fr.delete_faithful_comfy_storage(start_file)
+            status_var.set(
+                f"Cleanup complete: {removed['deleted']:,} files • {_format_bytes(removed['bytes'])} removed"
+                + (f" • {removed['failed']} failed" if removed["failed"] else "")
+            )
+            self.log(f"ComfyUI storage cleanup: {removed['deleted']} Faithful files removed")
+        except Exception as exc:
+            fr.messagebox.showerror("ComfyUI Storage", str(exc))
+
+    def open_folder(kind):
+        root = fr.comfyui_root_from_start_file(_active_comfy_start_file(self, fr))
+        if root is None:
+            return fr.messagebox.showerror("ComfyUI Storage", "Could not locate ComfyUI from the configured Start file.")
+        folder = root / kind
+        folder.mkdir(parents=True, exist_ok=True)
+        os.startfile(str(folder))
+
+    fr.tk.Button(controls, text="Analyze usage", command=analyze).pack(side="left")
+    fr.tk.Button(controls, text="Delete Faithful Remaster copies…", command=cleanup).pack(side="left", padx=6)
+    fr.tk.Button(controls, text="Open output folder", command=lambda: open_folder("output")).pack(side="left", padx=(18, 4))
+    fr.tk.Button(controls, text="Open temp folder", command=lambda: open_folder("temp")).pack(side="left", padx=4)
+
+
 def _build_backend_manager(self, fr):
     card = self.section(self.tab_workflows, "Processing Backend Manager")
     fr.tk.Label(
@@ -1654,7 +1866,7 @@ def _build_backend_manager(self, fr):
             widget = fr.tk.Entry(body, textvariable=vars_[key])
         widget.grid(row=row, column=2, sticky="ew", pady=3)
         if key == "start_file":
-            fr.tk.Button(body, text="Browse", command=lambda: _browse_backend_start(self, vars_["start_file"])).grid(row=row, column=3, padx=(6, 0))
+            fr.tk.Button(body, text="Browse", command=lambda: browse_and_save_start_file()).grid(row=row, column=3, padx=(6, 0))
 
     enabled_var = fr.tk.BooleanVar(value=True)
     fr.tk.Checkbutton(body, text="Enabled", variable=enabled_var).grid(row=5, column=2, sticky="w", pady=3)
@@ -1712,6 +1924,24 @@ def _build_backend_manager(self, fr):
         save_backend_profiles(fr, rows, active)
         refresh(bid)
         self.log(f"Backend saved: {row['name']}")
+
+    def browse_and_save_start_file():
+        path = _browse_backend_start(self, vars_["start_file"])
+        if not path:
+            return
+        save_current()
+        bid = current_id["value"]
+        active_label = self.active_backend_id_var.get()
+        active_id = self.backend_name_to_id.get(active_label, active_label)
+        if bid == active_id and vars_["type"].get().strip().lower() == "comfyui":
+            if self.vars.get("comfy_start_file"):
+                self.vars["comfy_start_file"].set(path)
+            self.cfg["comfy_start_file"] = path
+            try:
+                self.save_current_profile(quiet=True)
+            except Exception:
+                pass
+        self.log(f"Backend start file saved: {path}")
 
     def add_new():
         current_id["value"] = None
@@ -1774,6 +2004,7 @@ def _browse_backend_start(self, var):
             path = ""
     if path:
         var.set(path)
+    return path
 
 
 def _slug(text):

@@ -1,0 +1,174 @@
+{
+  "1": {
+    "inputs": {
+      "image": "appearance_input_1024.png"
+    },
+    "class_type": "LoadImage",
+    "_meta": {
+      "title": "Appearance input (restore or enhance)"
+    }
+  },
+  "4": {
+    "inputs": {
+      "filename_prefix": "faithful_material_lightning",
+      "images": [
+        "12",
+        0
+      ]
+    },
+    "class_type": "SaveImage",
+    "_meta": {
+      "title": "Save Image"
+    }
+  },
+  "5": {
+    "inputs": {
+      "pixels": [
+        "1",
+        0
+      ],
+      "vae": [
+        "11",
+        2
+      ],
+      "tile_size": 512,
+      "overlap": 64,
+      "temporal_size": 64,
+      "temporal_overlap": 8
+    },
+    "class_type": "VAEEncodeTiled",
+    "_meta": {
+      "title": "VAE Encode"
+    }
+  },
+  "6": {
+    "inputs": {
+      "seed": 42,
+      "steps": 6,
+      "cfg": 2.0,
+      "sampler_name": "dpmpp_sde",
+      "scheduler": "karras",
+      "denoise": 0.24,
+      "model": [
+        "11",
+        0
+      ],
+      "positive": [
+        "7",
+        0
+      ],
+      "negative": [
+        "7",
+        1
+      ],
+      "latent_image": [
+        "5",
+        0
+      ]
+    },
+    "class_type": "KSampler",
+    "_meta": {
+      "title": "KSampler"
+    }
+  },
+  "7": {
+    "inputs": {
+      "strength": 0.95,
+      "start_percent": 0,
+      "end_percent": 1,
+      "control_net": [
+        "8",
+        0
+      ],
+      "image": [
+        "13",
+        0
+      ],
+      "positive": [
+        "9",
+        0
+      ],
+      "negative": [
+        "10",
+        0
+      ]
+    },
+    "class_type": "ControlNetApplyAdvanced",
+    "_meta": {
+      "title": "Apply ControlNet (ACTIVE, Main RGB Upscale Hint)"
+    }
+  },
+  "8": {
+    "inputs": {
+      "control_net_name": "controlnet-tile-sdxl-1.0.safetensors"
+    },
+    "class_type": "ControlNetLoader",
+    "_meta": {
+      "title": "Load ControlNet Model"
+    }
+  },
+  "9": {
+    "inputs": {
+      "text": "close-up faithful game material restoration, realistic finely weathered sandstone, mineral crystals, micropores, chipped grains, weathered stone roughness, organic physically believable clean fine surface structure, game diffuse/albedo texture, no lighting or cast shadows, original composition and engraved symbols exactly aligned, same shapes and silhouettes, consistent texture scale, original artistic color palette; NO new stones or carvings",
+      "clip": [
+        "11",
+        1
+      ]
+    },
+    "class_type": "CLIPTextEncode",
+    "_meta": {
+      "title": "CLIP Text Encode (Prompt)"
+    }
+  },
+  "10": {
+    "inputs": {
+      "text": "new objects, invented lines, changed carvings, moving boundaries, alternate UV layout, overprocessed, sharpen halos, static noise, fake cracks, text, letters, tile seams, high frequency speckle noise, blotchy surface, plastic smoothing, excessive sharpening, noisy roughness",
+      "clip": [
+        "11",
+        1
+      ]
+    },
+    "class_type": "CLIPTextEncode",
+    "_meta": {
+      "title": "CLIP Text Encode (Prompt)"
+    }
+  },
+  "11": {
+    "inputs": {
+      "ckpt_name": "dreamshaperXL_lightningDPMSDE.safetensors"
+    },
+    "class_type": "CheckpointLoaderSimple",
+    "_meta": {
+      "title": "Load Checkpoint"
+    }
+  },
+  "12": {
+    "inputs": {
+      "samples": [
+        "6",
+        0
+      ],
+      "vae": [
+        "11",
+        2
+      ],
+      "tile_size": 512,
+      "overlap": 64,
+      "temporal_size": 64,
+      "temporal_overlap": 8
+    },
+    "class_type": "VAEDecodeTiled",
+    "_meta": {
+      "title": "VAE Decode"
+    }
+  },
+  "13": {
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": "__original_structure_guide__.png"
+    },
+    "_meta": {
+      "title": "ORIGINAL dump structural guide (upload separately)"
+    }
+  }
+}

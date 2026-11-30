@@ -181,7 +181,7 @@
   },
   "30:27": {
     "inputs": {
-      "value": 0.5
+      "value": 1.1
     },
     "class_type": "PrimitiveFloat",
     "_meta": {
@@ -190,7 +190,7 @@
   },
   "30:28": {
     "inputs": {
-      "value": 3
+      "value": 0.12
     },
     "class_type": "PrimitiveFloat",
     "_meta": {
@@ -199,7 +199,7 @@
   },
   "30:29": {
     "inputs": {
-      "value": 0
+      "value": 0.025
     },
     "class_type": "PrimitiveFloat",
     "_meta": {
@@ -208,7 +208,7 @@
   },
   "30:26": {
     "inputs": {
-      "fragment_shader": "#version 300 es\nprecision highp float;\n\nuniform sampler2D u_image0;\nuniform float u_float0;  // amount    [0.0 - 3.0]  typical: 0.5-1.5\nuniform float u_float1;  // radius    [0.5 - 10.0] blur radius in pixels\nuniform float u_float2;  // threshold [0.0 - 0.1]  min difference to sharpen\n\nin vec2 v_texCoord;\nlayout(location = 0) out vec4 fragColor0;\n\nfloat gaussian(float x, float sigma) {\n    return exp(-(x * x) / (2.0 * sigma * sigma));\n}\n\nfloat getLuminance(vec3 color) {\n    return dot(color, vec3(0.2126, 0.7152, 0.0722));\n}\n\nvoid main() {\n    vec2 texel = 1.0 / vec2(textureSize(u_image0, 0));\n    float radius = max(u_float1, 0.5);\n    float amount = u_float0;\n    float threshold = u_float2;\n\n    vec4 original = texture(u_image0, v_texCoord);\n\n    // Gaussian blur for the \"unsharp\" mask\n    int samples = int(ceil(radius));\n    float sigma = radius / 2.0;\n\n    vec4 blurred = vec4(0.0);\n    float totalWeight = 0.0;\n\n    for (int x = -samples; x <= samples; x++) {\n        for (int y = -samples; y <= samples; y++) {\n            vec2 offset = vec2(float(x), float(y)) * texel;\n            vec4 sample_color = texture(u_image0, v_texCoord + offset);\n\n            float dist = length(vec2(float(x), float(y)));\n            float weight = gaussian(dist, sigma);\n            blurred += sample_color * weight;\n            totalWeight += weight;\n        }\n    }\n    blurred /= totalWeight;\n\n    // Unsharp mask = original - blurred\n    vec3 mask = original.rgb - blurred.rgb;\n\n    // Luminance-based threshold with smooth falloff\n    float lumaDelta = abs(getLuminance(original.rgb) - getLuminance(blurred.rgb));\n    float thresholdScale = smoothstep(0.0, threshold, lumaDelta);\n    mask *= thresholdScale;\n\n    // Sharpen: original + mask * amount\n    vec3 sharpened = original.rgb + mask * amount;\n\n    fragColor0 = vec4(clamp(sharpened, 0.0, 1.0), original.a);\n}\n",
+      "fragment_shader": "#version 300 es\nprecision highp float;\nuniform sampler2D u_image0; // SDXL decoded appearance\nuniform sampler2D u_image1; // native Strong Believer hybrid detail\nuniform float u_float0; // bounded local detail gain\nuniform float u_float1; // low-frequency refinement influence\nuniform float u_float2; // maximum tone correction before influence\nin vec2 v_texCoord;\nlayout(location = 0) out vec4 fragColor0;\nfloat lum(vec3 value) { return dot(value,vec3(0.2126,0.7152,0.0722)); }\nvoid main() {\n    vec2 stepUV=1.0/vec2(textureSize(u_image1,0));\n    vec4 native=texture(u_image1,v_texCoord);\n    vec3 nativeBlur=vec3(0.0), refinedBlur=vec3(0.0);\n    vec3 lower=native.rgb, upper=native.rgb;\n    float weights=0.0;\n    for(int y=-1;y<=1;y++) for(int x=-1;x<=1;x++) {\n        float w=(x==0?2.0:1.0)*(y==0?2.0:1.0);\n        vec2 uv=clamp(v_texCoord+vec2(float(x),float(y))*stepUV,stepUV*0.5,vec2(1.0)-stepUV*0.5);\n        vec3 reference=texture(u_image1,uv).rgb;\n        nativeBlur+=reference*w;\n        refinedBlur+=texture(u_image0,uv).rgb*w;\n        lower=min(lower,reference);upper=max(upper,reference);\n        weights+=w;\n    }\n    nativeBlur/=weights;refinedBlur/=weights;\n    // SDXL contributes bounded low-frequency appearance, not replacement edges.\n    vec3 shift=clamp(refinedBlur-nativeBlur,vec3(-u_float2),vec3(u_float2))*u_float1;\n    float detail=lum(native.rgb-nativeBlur)*u_float0;\n    vec3 result=clamp(native.rgb+shift+vec3(detail),lower,upper);\n    // Keep the exact native outer band. No implicit wrap/UV assumptions.\n    vec2 pixel=v_texCoord/stepUV;\n    vec2 dimensions=vec2(textureSize(u_image1,0));\n    if(pixel.x<1.0||pixel.y<1.0||pixel.x>dimensions.x-1.0||pixel.y>dimensions.y-1.0)\n        result=native.rgb;\n    fragColor0=vec4(clamp(result,0.0,1.0),native.a);\n}\n",
       "size_mode": "from_input",
       "images.image0": [
         "12",
@@ -225,11 +225,15 @@
       "floats.u_float2": [
         "30:29",
         0
+      ],
+      "images.image1": [
+        "15:26",
+        0
       ]
     },
     "class_type": "GLSLShader",
     "_meta": {
-      "title": "GLSL Shader"
+      "title": "Strong Believer: preserved native detail + bounded refinement"
     }
   },
   "13": {

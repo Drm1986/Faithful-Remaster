@@ -1,0 +1,175 @@
+{
+  "1": {
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": "faithful_seedvr2_test/faithful_62648_d982af6bb292_4d2c3d1ca2a74debb6f5c4d8b2c30859.png"
+    },
+    "_meta": {
+      "title": "LoadImage"
+    }
+  },
+  "20": {
+    "class_type": "SeedVR2LoadDiTModel",
+    "inputs": {
+      "model": "seedvr2_ema_3b_fp8_e4m3fn.safetensors",
+      "device": "cuda:0",
+      "offload_device": "cpu",
+      "blocks_to_swap": 24,
+      "swap_io_components": true,
+      "cache_model": false,
+      "attention_mode": "sdpa"
+    },
+    "_meta": {
+      "title": "SeedVR2LoadDiTModel"
+    }
+  },
+  "21": {
+    "class_type": "SeedVR2LoadVAEModel",
+    "inputs": {
+      "model": "ema_vae_fp16.safetensors",
+      "device": "cuda:0",
+      "encode_tiled": true,
+      "decode_tiled": true,
+      "encode_tile_size": 512,
+      "decode_tile_size": 512,
+      "encode_tile_overlap": 128,
+      "decode_tile_overlap": 128,
+      "offload_device": "cpu",
+      "cache_model": false
+    },
+    "_meta": {
+      "title": "SeedVR2LoadVAEModel"
+    }
+  },
+  "22": {
+    "class_type": "SeedVR2VideoUpscaler",
+    "inputs": {
+      "image": [
+        "1",
+        0
+      ],
+      "dit": [
+        "20",
+        0
+      ],
+      "vae": [
+        "21",
+        0
+      ],
+      "seed": 42,
+      "resolution": [
+        "41",
+        1
+      ],
+      "max_resolution": 0,
+      "batch_size": 1,
+      "uniform_batch_size": false,
+      "color_correction": "none",
+      "input_noise_scale": 0.0,
+      "latent_noise_scale": 0.0,
+      "temporal_overlap": 0,
+      "prepend_frames": 0,
+      "offload_device": "cpu"
+    },
+    "_meta": {
+      "title": "NEW: ZERO noise - automatic 4x"
+    }
+  },
+  "23": {
+    "class_type": "SaveImage",
+    "inputs": {
+      "images": [
+        "32",
+        0
+      ],
+      "filename_prefix": "Faithful_SeedVR2_Test_ZeroNoise"
+    },
+    "_meta": {
+      "title": "SaveImage"
+    }
+  },
+  "30": {
+    "class_type": "MaskToImage",
+    "inputs": {
+      "mask": [
+        "1",
+        1
+      ]
+    },
+    "_meta": {
+      "title": "MaskToImage"
+    }
+  },
+  "31": {
+    "class_type": "ImageScaleBy",
+    "inputs": {
+      "image": [
+        "30",
+        0
+      ],
+      "upscale_method": "lanczos",
+      "scale_by": 4
+    },
+    "_meta": {
+      "title": "ImageScaleBy"
+    }
+  },
+  "33": {
+    "class_type": "ImageToMask",
+    "inputs": {
+      "image": [
+        "31",
+        0
+      ],
+      "channel": "red"
+    },
+    "_meta": {
+      "title": "ImageToMask"
+    }
+  },
+  "32": {
+    "class_type": "JoinImageWithAlpha",
+    "inputs": {
+      "image": [
+        "22",
+        0
+      ],
+      "alpha": [
+        "33",
+        0
+      ]
+    },
+    "_meta": {
+      "title": "Original alpha only (4x)"
+    }
+  },
+  "40": {
+    "class_type": "GetImageSize",
+    "inputs": {
+      "image": [
+        "1",
+        0
+      ]
+    },
+    "_meta": {
+      "title": "GetImageSize"
+    }
+  },
+  "41": {
+    "class_type": "ComfyMathExpression",
+    "inputs": {
+      "expression": "min(a,b)*4",
+      "values.a": [
+        "40",
+        0
+      ],
+      "values.b": [
+        "40",
+        1
+      ]
+    },
+    "_meta": {
+      "title": "Automatic 4x shortest edge (no fixed resolution)"
+    }
+  }
+}

@@ -1,0 +1,174 @@
+{
+  "1": {
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": "original_dump.png"
+    },
+    "_meta": {
+      "title": "ORIGINAL dump (RGB and alpha source)"
+    }
+  },
+  "2": {
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": "unchanged_seedvr2_4x.png"
+    },
+    "_meta": {
+      "title": "Unchanged SeedVR2 output (4x)"
+    }
+  },
+  "104": {
+    "inputs": {
+      "mask": [
+        "106",
+        0
+      ]
+    },
+    "class_type": "MaskToImage",
+    "_meta": {
+      "title": "Convert Mask to Image"
+    }
+  },
+  "106": {
+    "inputs": {
+      "mask": [
+        "1",
+        1
+      ]
+    },
+    "class_type": "InvertMask",
+    "_meta": {
+      "title": "Invert Mask"
+    }
+  },
+  "109": {
+    "inputs": {
+      "upscale_model": [
+        "110",
+        0
+      ],
+      "image": [
+        "104",
+        0
+      ]
+    },
+    "class_type": "ImageUpscaleWithModel",
+    "_meta": {
+      "title": "Upscale Image (using Model)"
+    }
+  },
+  "110": {
+    "inputs": {
+      "model_name": "4x-UltraSharpV2.safetensors"
+    },
+    "class_type": "UpscaleModelLoader",
+    "_meta": {
+      "title": "Existing Alpha Workflow model (unchanged)"
+    }
+  },
+  "111": {
+    "inputs": {
+      "channel": "red",
+      "image": [
+        "109",
+        0
+      ]
+    },
+    "class_type": "ImageToMask",
+    "_meta": {
+      "title": "Convert Image to Mask"
+    }
+  },
+  "112": {
+    "inputs": {
+      "mask": [
+        "111",
+        0
+      ]
+    },
+    "class_type": "MaskToImage",
+    "_meta": {
+      "title": "Convert Mask to Image"
+    }
+  },
+  "120": {
+    "class_type": "ImageToMask",
+    "inputs": {
+      "image": [
+        "112",
+        0
+      ],
+      "channel": "red"
+    },
+    "_meta": {
+      "title": "Processed opacity from existing Alpha workflow"
+    }
+  },
+  "121": {
+    "class_type": "InvertMask",
+    "inputs": {
+      "mask": [
+        "120",
+        0
+      ]
+    },
+    "_meta": {
+      "title": "Comfy inverse-mask adapter only"
+    }
+  },
+  "122": {
+    "class_type": "JoinImageWithAlpha",
+    "inputs": {
+      "image": [
+        "2",
+        0
+      ],
+      "alpha": [
+        "121",
+        0
+      ]
+    },
+    "_meta": {
+      "title": "SeedVR2 RGB + processed separate alpha"
+    }
+  },
+  "4": {
+    "class_type": "SaveImage",
+    "inputs": {
+      "images": [
+        "122",
+        0
+      ],
+      "filename_prefix": "SeedVR2_Separate_Alpha"
+    },
+    "_meta": {
+      "title": "FINAL SeedVR2 + Separate Alpha"
+    }
+  },
+  "123": {
+    "class_type": "SaveImage",
+    "inputs": {
+      "images": [
+        "112",
+        0
+      ],
+      "filename_prefix": "Separate_Alpha_Processed"
+    },
+    "_meta": {
+      "title": "Processed alpha evidence"
+    }
+  },
+  "124": {
+    "class_type": "SaveImage",
+    "inputs": {
+      "images": [
+        "2",
+        0
+      ],
+      "filename_prefix": "SeedVR2_Unchanged"
+    },
+    "_meta": {
+      "title": "Unchanged SeedVR2 evidence"
+    }
+  }
+}

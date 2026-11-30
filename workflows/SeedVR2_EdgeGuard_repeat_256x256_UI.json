@@ -1,0 +1,2086 @@
+{
+  "last_node_id": 64,
+  "last_link_id": 52,
+  "nodes": [
+    {
+      "id": 1,
+      "type": "LoadImage",
+      "pos": [
+        0,
+        0
+      ],
+      "size": [
+        350,
+        240
+      ],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            16,
+            17,
+            20,
+            23,
+            26,
+            29,
+            32,
+            35,
+            38
+          ]
+        },
+        {
+          "name": "MASK",
+          "type": "MASK",
+          "links": []
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "LoadImage"
+      },
+      "widgets_values": [
+        "original_dump.png",
+        "image"
+      ],
+      "title": "Original dump"
+    },
+    {
+      "id": 2,
+      "type": "ImageScaleBy",
+      "pos": [
+        3900,
+        0
+      ],
+      "size": [
+        350,
+        240
+      ],
+      "flags": {},
+      "order": 1,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "link": 1
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            2,
+            15
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ImageScaleBy"
+      },
+      "widgets_values": [
+        "lanczos",
+        4
+      ],
+      "title": "4x appearance input"
+    },
+    {
+      "id": 3,
+      "type": "SeedVR2Preprocess",
+      "pos": [
+        4290,
+        0
+      ],
+      "size": [
+        350,
+        240
+      ],
+      "flags": {},
+      "order": 2,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "resized_images",
+          "type": "IMAGE",
+          "link": 2
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            4
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "SeedVR2Preprocess"
+      },
+      "widgets_values": [],
+      "title": "SeedVR2Preprocess"
+    },
+    {
+      "id": 4,
+      "type": "SaveImage",
+      "pos": [
+        7410,
+        0
+      ],
+      "size": [
+        350,
+        240
+      ],
+      "flags": {},
+      "order": 3,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "link": 3
+        }
+      ],
+      "outputs": [],
+      "properties": {
+        "Node name for S&R": "SaveImage"
+      },
+      "widgets_values": [
+        "faithful_seedvr2_test"
+      ],
+      "title": "FINAL protected preview"
+    },
+    {
+      "id": 5,
+      "type": "VAEEncodeTiled",
+      "pos": [
+        4680,
+        0
+      ],
+      "size": [
+        350,
+        240
+      ],
+      "flags": {},
+      "order": 4,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "pixels",
+          "type": "IMAGE",
+          "link": 4
+        },
+        {
+          "name": "vae",
+          "type": "VAE",
+          "link": 5
+        }
+      ],
+      "outputs": [
+        {
+          "name": "LATENT",
+          "type": "LATENT",
+          "links": [
+            9,
+            11
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "VAEEncodeTiled"
+      },
+      "widgets_values": [
+        512,
+        128,
+        4096,
+        8
+      ],
+      "title": "VAEEncodeTiled"
+    },
+    {
+      "id": 6,
+      "type": "KSampler",
+      "pos": [
+        5460,
+        0
+      ],
+      "size": [
+        350,
+        240
+      ],
+      "flags": {},
+      "order": 5,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 6
+        },
+        {
+          "name": "positive",
+          "type": "CONDITIONING",
+          "link": 7
+        },
+        {
+          "name": "negative",
+          "type": "CONDITIONING",
+          "link": 8
+        },
+        {
+          "name": "latent_image",
+          "type": "LATENT",
+          "link": 9
+        }
+      ],
+      "outputs": [
+        {
+          "name": "LATENT",
+          "type": "LATENT",
+          "links": [
+            12
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "KSampler"
+      },
+      "widgets_values": [
+        42,
+        "fixed",
+        1,
+        1.0,
+        "euler",
+        "simple",
+        1.0
+      ],
+      "title": "KSampler"
+    },
+    {
+      "id": 7,
+      "type": "UNETLoader",
+      "pos": [
+        0,
+        290
+      ],
+      "size": [
+        350,
+        240
+      ],
+      "flags": {},
+      "order": 6,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": [
+            6,
+            10
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "UNETLoader"
+      },
+      "widgets_values": [
+        "seedvr2_3b_int8_convrot.safetensors",
+        "default"
+      ],
+      "title": "UNETLoader"
+    },
+    {
+      "id": 8,
+      "type": "VAELoader",
+      "pos": [
+        0,
+        580
+      ],
+      "size": [
+        350,
+        240
+      ],
+      "flags": {},
+      "order": 7,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "VAE",
+          "type": "VAE",
+          "links": [
+            5,
+            13
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "VAELoader"
+      },
+      "widgets_values": [
+        "seedvr2_ema_vae_fp16.safetensors"
+      ],
+      "title": "VAELoader"
+    },
+    {
+      "id": 9,
+      "type": "SeedVR2Conditioning",
+      "pos": [
+        5070,
+        0
+      ],
+      "size": [
+        350,
+        240
+      ],
+      "flags": {},
+      "order": 8,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 10
+        },
+        {
+          "name": "vae_conditioning",
+          "type": "LATENT",
+          "link": 11
+        }
+      ],
+      "outputs": [
+        {
+          "name": "CONDITIONING",
+          "type": "CONDITIONING",
+          "links": [
+            7
+          ]
+        },
+        {
+          "name": "CONDITIONING",
+          "type": "CONDITIONING",
+          "links": [
+            8
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "SeedVR2Conditioning"
+      },
+      "widgets_values": [],
+      "title": "SeedVR2Conditioning"
+    },
+    {
+      "id": 10,
+      "type": "VAEDecodeTiled",
+      "pos": [
+        5850,
+        0
+      ],
+      "size": [
+        350,
+        240
+      ],
+      "flags": {},
+      "order": 9,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "samples",
+          "type": "LATENT",
+          "link": 12
+        },
+        {
+          "name": "vae",
+          "type": "VAE",
+          "link": 13
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            14
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "VAEDecodeTiled"
+      },
+      "widgets_values": [
+        512,
+        128,
+        4096,
+        8
+      ],
+      "title": "VAEDecodeTiled"
+    },
+    {
+      "id": 11,
+      "type": "SeedVR2PostProcessing",
+      "pos": [
+        6240,
+        0
+      ],
+      "size": [
+        350,
+        240
+      ],
+      "flags": {},
+      "order": 10,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "link": 14
+        },
+        {
+          "name": "original_resized_images",
+          "type": "IMAGE",
+          "link": 15
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            41
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "SeedVR2PostProcessing"
+      },
+      "widgets_values": [
+        "none"
+      ],
+      "title": "SeedVR2PostProcessing"
+    },
+    {
+      "id": 20,
+      "type": "ImagePadForOutpaint",
+      "pos": [
+        390,
+        0
+      ],
+      "size": [
+        350,
+        240
+      ],
+      "flags": {},
+      "order": 11,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "link": 16
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            18
+          ]
+        },
+        {
+          "name": "MASK",
+          "type": "MASK",
+          "links": []
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ImagePadForOutpaint"
+      },
+      "widgets_values": [
+        16,
+        16,
+        16,
+        16,
+        0
+      ],
+      "title": "ImagePadForOutpaint"
+    },
+    {
+      "id": 21,
+      "type": "ImageCrop",
+      "pos": [
+        390,
+        290
+      ],
+      "size": [
+        350,
+        240
+      ],
+      "flags": {},
+      "order": 12,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "link": 17
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            19
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ImageCrop"
+      },
+      "widgets_values": [
+        16,
+        256,
+        240,
+        0
+      ],
+      "title": "ImageCrop"
+    },
+    {
+      "id": 29,
+      "type": "ImageCompositeMasked",
+      "pos": [
+        780,
+        0
+      ],
+      "size": [
+        350,
+        240
+      ],
+      "flags": {},
+      "order": 13,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "destination",
+          "type": "IMAGE",
+          "link": 18
+        },
+        {
+          "name": "source",
+          "type": "IMAGE",
+          "link": 19
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            21
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ImageCompositeMasked"
+      },
+      "widgets_values": [
+        0,
+        16,
+        false
+      ],
+      "title": "ImageCompositeMasked"
+    },
+    {
+      "id": 22,
+      "type": "ImageCrop",
+      "pos": [
+        390,
+        580
+      ],
+      "size": [
+        350,
+        240
+      ],
+      "flags": {},
+      "order": 14,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "link": 20
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            22
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ImageCrop"
+      },
+      "widgets_values": [
+        16,
+        256,
+        0,
+        0
+      ],
+      "title": "ImageCrop"
+    },
+    {
+      "id": 30,
+      "type": "ImageCompositeMasked",
+      "pos": [
+        1170,
+        0
+      ],
+      "size": [
+        350,
+        240
+      ],
+      "flags": {},
+      "order": 15,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "destination",
+          "type": "IMAGE",
+          "link": 21
+        },
+        {
+          "name": "source",
+          "type": "IMAGE",
+          "link": 22
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            24
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ImageCompositeMasked"
+      },
+      "widgets_values": [
+        272,
+        16,
+        false
+      ],
+      "title": "ImageCompositeMasked"
+    },
+    {
+      "id": 23,
+      "type": "ImageCrop",
+      "pos": [
+        390,
+        870
+      ],
+      "size": [
+        350,
+        240
+      ],
+      "flags": {},
+      "order": 16,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "link": 23
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            25
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ImageCrop"
+      },
+      "widgets_values": [
+        256,
+        16,
+        0,
+        240
+      ],
+      "title": "ImageCrop"
+    },
+    {
+      "id": 31,
+      "type": "ImageCompositeMasked",
+      "pos": [
+        1560,
+        0
+      ],
+      "size": [
+        350,
+        240
+      ],
+      "flags": {},
+      "order": 17,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "destination",
+          "type": "IMAGE",
+          "link": 24
+        },
+        {
+          "name": "source",
+          "type": "IMAGE",
+          "link": 25
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            27
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ImageCompositeMasked"
+      },
+      "widgets_values": [
+        16,
+        0,
+        false
+      ],
+      "title": "ImageCompositeMasked"
+    },
+    {
+      "id": 24,
+      "type": "ImageCrop",
+      "pos": [
+        390,
+        1160
+      ],
+      "size": [
+        350,
+        240
+      ],
+      "flags": {},
+      "order": 18,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "link": 26
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            28
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ImageCrop"
+      },
+      "widgets_values": [
+        256,
+        16,
+        0,
+        0
+      ],
+      "title": "ImageCrop"
+    },
+    {
+      "id": 32,
+      "type": "ImageCompositeMasked",
+      "pos": [
+        1950,
+        0
+      ],
+      "size": [
+        350,
+        240
+      ],
+      "flags": {},
+      "order": 19,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "destination",
+          "type": "IMAGE",
+          "link": 27
+        },
+        {
+          "name": "source",
+          "type": "IMAGE",
+          "link": 28
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            30
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ImageCompositeMasked"
+      },
+      "widgets_values": [
+        16,
+        272,
+        false
+      ],
+      "title": "ImageCompositeMasked"
+    },
+    {
+      "id": 25,
+      "type": "ImageCrop",
+      "pos": [
+        390,
+        1450
+      ],
+      "size": [
+        350,
+        240
+      ],
+      "flags": {},
+      "order": 20,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "link": 29
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            31
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ImageCrop"
+      },
+      "widgets_values": [
+        16,
+        16,
+        240,
+        240
+      ],
+      "title": "ImageCrop"
+    },
+    {
+      "id": 33,
+      "type": "ImageCompositeMasked",
+      "pos": [
+        2340,
+        0
+      ],
+      "size": [
+        350,
+        240
+      ],
+      "flags": {},
+      "order": 21,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "destination",
+          "type": "IMAGE",
+          "link": 30
+        },
+        {
+          "name": "source",
+          "type": "IMAGE",
+          "link": 31
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            33
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ImageCompositeMasked"
+      },
+      "widgets_values": [
+        0,
+        0,
+        false
+      ],
+      "title": "ImageCompositeMasked"
+    },
+    {
+      "id": 26,
+      "type": "ImageCrop",
+      "pos": [
+        390,
+        1740
+      ],
+      "size": [
+        350,
+        240
+      ],
+      "flags": {},
+      "order": 22,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "link": 32
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            34
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ImageCrop"
+      },
+      "widgets_values": [
+        16,
+        16,
+        0,
+        240
+      ],
+      "title": "ImageCrop"
+    },
+    {
+      "id": 34,
+      "type": "ImageCompositeMasked",
+      "pos": [
+        2730,
+        0
+      ],
+      "size": [
+        350,
+        240
+      ],
+      "flags": {},
+      "order": 23,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "destination",
+          "type": "IMAGE",
+          "link": 33
+        },
+        {
+          "name": "source",
+          "type": "IMAGE",
+          "link": 34
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            36
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ImageCompositeMasked"
+      },
+      "widgets_values": [
+        272,
+        0,
+        false
+      ],
+      "title": "ImageCompositeMasked"
+    },
+    {
+      "id": 27,
+      "type": "ImageCrop",
+      "pos": [
+        390,
+        2030
+      ],
+      "size": [
+        350,
+        240
+      ],
+      "flags": {},
+      "order": 24,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "link": 35
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            37
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ImageCrop"
+      },
+      "widgets_values": [
+        16,
+        16,
+        240,
+        0
+      ],
+      "title": "ImageCrop"
+    },
+    {
+      "id": 35,
+      "type": "ImageCompositeMasked",
+      "pos": [
+        3120,
+        0
+      ],
+      "size": [
+        350,
+        240
+      ],
+      "flags": {},
+      "order": 25,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "destination",
+          "type": "IMAGE",
+          "link": 36
+        },
+        {
+          "name": "source",
+          "type": "IMAGE",
+          "link": 37
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            39
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ImageCompositeMasked"
+      },
+      "widgets_values": [
+        0,
+        272,
+        false
+      ],
+      "title": "ImageCompositeMasked"
+    },
+    {
+      "id": 28,
+      "type": "ImageCrop",
+      "pos": [
+        390,
+        2320
+      ],
+      "size": [
+        350,
+        240
+      ],
+      "flags": {},
+      "order": 26,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "link": 38
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            40
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ImageCrop"
+      },
+      "widgets_values": [
+        16,
+        16,
+        0,
+        0
+      ],
+      "title": "ImageCrop"
+    },
+    {
+      "id": 36,
+      "type": "ImageCompositeMasked",
+      "pos": [
+        3510,
+        0
+      ],
+      "size": [
+        350,
+        240
+      ],
+      "flags": {},
+      "order": 27,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "destination",
+          "type": "IMAGE",
+          "link": 39
+        },
+        {
+          "name": "source",
+          "type": "IMAGE",
+          "link": 40
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            1
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ImageCompositeMasked"
+      },
+      "widgets_values": [
+        272,
+        272,
+        false
+      ],
+      "title": "ImageCompositeMasked"
+    },
+    {
+      "id": 12,
+      "type": "ImageCrop",
+      "pos": [
+        6630,
+        0
+      ],
+      "size": [
+        350,
+        240
+      ],
+      "flags": {},
+      "order": 28,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "link": 41
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            47,
+            49
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ImageCrop"
+      },
+      "widgets_values": [
+        1024,
+        1024,
+        64,
+        64
+      ],
+      "title": "Exact original extent / no padding"
+    },
+    {
+      "id": 40,
+      "type": "LoadImage",
+      "pos": [
+        0,
+        870
+      ],
+      "size": [
+        350,
+        240
+      ],
+      "flags": {},
+      "order": 29,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            42
+          ]
+        },
+        {
+          "name": "MASK",
+          "type": "MASK",
+          "links": []
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "LoadImage"
+      },
+      "widgets_values": [
+        "baseline.png",
+        "image"
+      ],
+      "title": "Current output baseline"
+    },
+    {
+      "id": 41,
+      "type": "ImageScale",
+      "pos": [
+        390,
+        2610
+      ],
+      "size": [
+        350,
+        240
+      ],
+      "flags": {},
+      "order": 30,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "link": 42
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            46,
+            50
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ImageScale"
+      },
+      "widgets_values": [
+        "lanczos",
+        1024,
+        1024,
+        "disabled"
+      ],
+      "title": "Baseline at comparison resolution"
+    },
+    {
+      "id": 42,
+      "type": "SolidMask",
+      "pos": [
+        0,
+        1160
+      ],
+      "size": [
+        350,
+        240
+      ],
+      "flags": {},
+      "order": 31,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "MASK",
+          "type": "MASK",
+          "links": [
+            44
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "SolidMask"
+      },
+      "widgets_values": [
+        0.0,
+        1024,
+        1024
+      ],
+      "title": "SolidMask"
+    },
+    {
+      "id": 43,
+      "type": "SolidMask",
+      "pos": [
+        0,
+        1450
+      ],
+      "size": [
+        350,
+        240
+      ],
+      "flags": {},
+      "order": 32,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "MASK",
+          "type": "MASK",
+          "links": [
+            43
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "SolidMask"
+      },
+      "widgets_values": [
+        1.0,
+        992,
+        992
+      ],
+      "title": "Editable interior only"
+    },
+    {
+      "id": 44,
+      "type": "FeatherMask",
+      "pos": [
+        390,
+        2900
+      ],
+      "size": [
+        350,
+        240
+      ],
+      "flags": {},
+      "order": 33,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "mask",
+          "type": "MASK",
+          "link": 43
+        }
+      ],
+      "outputs": [
+        {
+          "name": "MASK",
+          "type": "MASK",
+          "links": [
+            45
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "FeatherMask"
+      },
+      "widgets_values": [
+        32,
+        32,
+        32,
+        32
+      ],
+      "title": "Soft transition inside guard"
+    },
+    {
+      "id": 45,
+      "type": "MaskComposite",
+      "pos": [
+        780,
+        290
+      ],
+      "size": [
+        350,
+        240
+      ],
+      "flags": {},
+      "order": 34,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "destination",
+          "type": "MASK",
+          "link": 44
+        },
+        {
+          "name": "source",
+          "type": "MASK",
+          "link": 45
+        }
+      ],
+      "outputs": [
+        {
+          "name": "MASK",
+          "type": "MASK",
+          "links": [
+            48,
+            51
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "MaskComposite"
+      },
+      "widgets_values": [
+        16,
+        16,
+        "add"
+      ],
+      "title": "Outer border stays baseline"
+    },
+    {
+      "id": 60,
+      "type": "ImageCompositeMasked",
+      "pos": [
+        7020,
+        0
+      ],
+      "size": [
+        350,
+        240
+      ],
+      "flags": {},
+      "order": 35,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "destination",
+          "type": "IMAGE",
+          "link": 46
+        },
+        {
+          "name": "source",
+          "type": "IMAGE",
+          "link": 47
+        },
+        {
+          "name": "mask",
+          "type": "MASK",
+          "link": 48
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            3
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ImageCompositeMasked"
+      },
+      "widgets_values": [
+        0,
+        0,
+        false
+      ],
+      "title": "Baseline-protected candidate"
+    },
+    {
+      "id": 61,
+      "type": "SaveImage",
+      "pos": [
+        7020,
+        290
+      ],
+      "size": [
+        350,
+        240
+      ],
+      "flags": {},
+      "order": 36,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "link": 49
+        }
+      ],
+      "outputs": [],
+      "properties": {
+        "Node name for S&R": "SaveImage"
+      },
+      "widgets_values": [
+        "guard_raw"
+      ],
+      "title": "Raw crop (diagnostic)"
+    },
+    {
+      "id": 62,
+      "type": "SaveImage",
+      "pos": [
+        780,
+        580
+      ],
+      "size": [
+        350,
+        240
+      ],
+      "flags": {},
+      "order": 37,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "link": 50
+        }
+      ],
+      "outputs": [],
+      "properties": {
+        "Node name for S&R": "SaveImage"
+      },
+      "widgets_values": [
+        "guard_baseline"
+      ],
+      "title": "Comparison baseline"
+    },
+    {
+      "id": 64,
+      "type": "MaskToImage",
+      "pos": [
+        1170,
+        290
+      ],
+      "size": [
+        350,
+        240
+      ],
+      "flags": {},
+      "order": 38,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "mask",
+          "type": "MASK",
+          "link": 51
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            52
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "MaskToImage"
+      },
+      "widgets_values": [],
+      "title": "MaskToImage"
+    },
+    {
+      "id": 63,
+      "type": "SaveImage",
+      "pos": [
+        1560,
+        290
+      ],
+      "size": [
+        350,
+        240
+      ],
+      "flags": {},
+      "order": 39,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "link": 52
+        }
+      ],
+      "outputs": [],
+      "properties": {
+        "Node name for S&R": "SaveImage"
+      },
+      "widgets_values": [
+        "guard_mask"
+      ],
+      "title": "Editable mask"
+    }
+  ],
+  "links": [
+    [
+      1,
+      36,
+      0,
+      2,
+      0,
+      "IMAGE"
+    ],
+    [
+      2,
+      2,
+      0,
+      3,
+      0,
+      "IMAGE"
+    ],
+    [
+      3,
+      60,
+      0,
+      4,
+      0,
+      "IMAGE"
+    ],
+    [
+      4,
+      3,
+      0,
+      5,
+      0,
+      "IMAGE"
+    ],
+    [
+      5,
+      8,
+      0,
+      5,
+      1,
+      "VAE"
+    ],
+    [
+      6,
+      7,
+      0,
+      6,
+      0,
+      "MODEL"
+    ],
+    [
+      7,
+      9,
+      0,
+      6,
+      1,
+      "CONDITIONING"
+    ],
+    [
+      8,
+      9,
+      1,
+      6,
+      2,
+      "CONDITIONING"
+    ],
+    [
+      9,
+      5,
+      0,
+      6,
+      3,
+      "LATENT"
+    ],
+    [
+      10,
+      7,
+      0,
+      9,
+      0,
+      "MODEL"
+    ],
+    [
+      11,
+      5,
+      0,
+      9,
+      1,
+      "LATENT"
+    ],
+    [
+      12,
+      6,
+      0,
+      10,
+      0,
+      "LATENT"
+    ],
+    [
+      13,
+      8,
+      0,
+      10,
+      1,
+      "VAE"
+    ],
+    [
+      14,
+      10,
+      0,
+      11,
+      0,
+      "IMAGE"
+    ],
+    [
+      15,
+      2,
+      0,
+      11,
+      1,
+      "IMAGE"
+    ],
+    [
+      16,
+      1,
+      0,
+      20,
+      0,
+      "IMAGE"
+    ],
+    [
+      17,
+      1,
+      0,
+      21,
+      0,
+      "IMAGE"
+    ],
+    [
+      18,
+      20,
+      0,
+      29,
+      0,
+      "IMAGE"
+    ],
+    [
+      19,
+      21,
+      0,
+      29,
+      1,
+      "IMAGE"
+    ],
+    [
+      20,
+      1,
+      0,
+      22,
+      0,
+      "IMAGE"
+    ],
+    [
+      21,
+      29,
+      0,
+      30,
+      0,
+      "IMAGE"
+    ],
+    [
+      22,
+      22,
+      0,
+      30,
+      1,
+      "IMAGE"
+    ],
+    [
+      23,
+      1,
+      0,
+      23,
+      0,
+      "IMAGE"
+    ],
+    [
+      24,
+      30,
+      0,
+      31,
+      0,
+      "IMAGE"
+    ],
+    [
+      25,
+      23,
+      0,
+      31,
+      1,
+      "IMAGE"
+    ],
+    [
+      26,
+      1,
+      0,
+      24,
+      0,
+      "IMAGE"
+    ],
+    [
+      27,
+      31,
+      0,
+      32,
+      0,
+      "IMAGE"
+    ],
+    [
+      28,
+      24,
+      0,
+      32,
+      1,
+      "IMAGE"
+    ],
+    [
+      29,
+      1,
+      0,
+      25,
+      0,
+      "IMAGE"
+    ],
+    [
+      30,
+      32,
+      0,
+      33,
+      0,
+      "IMAGE"
+    ],
+    [
+      31,
+      25,
+      0,
+      33,
+      1,
+      "IMAGE"
+    ],
+    [
+      32,
+      1,
+      0,
+      26,
+      0,
+      "IMAGE"
+    ],
+    [
+      33,
+      33,
+      0,
+      34,
+      0,
+      "IMAGE"
+    ],
+    [
+      34,
+      26,
+      0,
+      34,
+      1,
+      "IMAGE"
+    ],
+    [
+      35,
+      1,
+      0,
+      27,
+      0,
+      "IMAGE"
+    ],
+    [
+      36,
+      34,
+      0,
+      35,
+      0,
+      "IMAGE"
+    ],
+    [
+      37,
+      27,
+      0,
+      35,
+      1,
+      "IMAGE"
+    ],
+    [
+      38,
+      1,
+      0,
+      28,
+      0,
+      "IMAGE"
+    ],
+    [
+      39,
+      35,
+      0,
+      36,
+      0,
+      "IMAGE"
+    ],
+    [
+      40,
+      28,
+      0,
+      36,
+      1,
+      "IMAGE"
+    ],
+    [
+      41,
+      11,
+      0,
+      12,
+      0,
+      "IMAGE"
+    ],
+    [
+      42,
+      40,
+      0,
+      41,
+      0,
+      "IMAGE"
+    ],
+    [
+      43,
+      43,
+      0,
+      44,
+      0,
+      "MASK"
+    ],
+    [
+      44,
+      42,
+      0,
+      45,
+      0,
+      "MASK"
+    ],
+    [
+      45,
+      44,
+      0,
+      45,
+      1,
+      "MASK"
+    ],
+    [
+      46,
+      41,
+      0,
+      60,
+      0,
+      "IMAGE"
+    ],
+    [
+      47,
+      12,
+      0,
+      60,
+      1,
+      "IMAGE"
+    ],
+    [
+      48,
+      45,
+      0,
+      60,
+      2,
+      "MASK"
+    ],
+    [
+      49,
+      12,
+      0,
+      61,
+      0,
+      "IMAGE"
+    ],
+    [
+      50,
+      41,
+      0,
+      62,
+      0,
+      "IMAGE"
+    ],
+    [
+      51,
+      45,
+      0,
+      64,
+      0,
+      "MASK"
+    ],
+    [
+      52,
+      64,
+      0,
+      63,
+      0,
+      "IMAGE"
+    ]
+  ],
+  "groups": [],
+  "config": {},
+  "extra": {
+    "ds": {
+      "scale": 0.3,
+      "offset": [
+        30,
+        30
+      ]
+    }
+  },
+  "version": 0.4
+}

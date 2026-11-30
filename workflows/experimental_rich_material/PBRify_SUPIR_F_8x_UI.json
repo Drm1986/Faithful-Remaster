@@ -1,0 +1,944 @@
+{
+  "last_node_id": 17,
+  "last_link_id": 23,
+  "nodes": [
+    {
+      "id": 1,
+      "type": "LoadImage",
+      "title": "PREVIEW ONLY / LoadImage",
+      "pos": [
+        0,
+        0
+      ],
+      "size": [
+        400,
+        350
+      ],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            2
+          ],
+          "slot_index": 0
+        },
+        {
+          "name": "MASK",
+          "type": "MASK",
+          "links": [
+            4
+          ],
+          "slot_index": 1
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "LoadImage"
+      },
+      "widgets_values": [
+        "original_dump.png",
+        "image"
+      ]
+    },
+    {
+      "id": 2,
+      "type": "UpscaleModelLoader",
+      "title": "PREVIEW ONLY / UpscaleModelLoader",
+      "pos": [
+        430,
+        0
+      ],
+      "size": [
+        400,
+        350
+      ],
+      "flags": {},
+      "order": 1,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "UPSCALE_MODEL",
+          "type": "UPSCALE_MODEL",
+          "links": [
+            1
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "UpscaleModelLoader"
+      },
+      "widgets_values": [
+        "4x-PBRify_UpscalerV4.safetensors"
+      ]
+    },
+    {
+      "id": 3,
+      "type": "ImageUpscaleWithModel",
+      "title": "PREVIEW ONLY / ImageUpscaleWithModel",
+      "pos": [
+        860,
+        0
+      ],
+      "size": [
+        400,
+        350
+      ],
+      "flags": {},
+      "order": 2,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "upscale_model",
+          "type": "UPSCALE_MODEL",
+          "link": 1
+        },
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "link": 2
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            11
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ImageUpscaleWithModel"
+      },
+      "widgets_values": []
+    },
+    {
+      "id": 4,
+      "type": "SaveImage",
+      "title": "PREVIEW ONLY / SaveImage",
+      "pos": [
+        1290,
+        0
+      ],
+      "size": [
+        400,
+        350
+      ],
+      "flags": {},
+      "order": 3,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "link": 3
+        }
+      ],
+      "outputs": [
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "links": [],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "SaveImage"
+      },
+      "widgets_values": [
+        "Faithful_PREVIEW_ONLY/supir_8x"
+      ]
+    },
+    {
+      "id": 5,
+      "type": "InvertMask",
+      "title": "PREVIEW ONLY / InvertMask",
+      "pos": [
+        1720,
+        0
+      ],
+      "size": [
+        400,
+        350
+      ],
+      "flags": {},
+      "order": 4,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "mask",
+          "type": "MASK",
+          "link": 4
+        }
+      ],
+      "outputs": [
+        {
+          "name": "MASK",
+          "type": "MASK",
+          "links": [
+            5
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "InvertMask"
+      },
+      "widgets_values": []
+    },
+    {
+      "id": 6,
+      "type": "MaskToImage",
+      "title": "PREVIEW ONLY / MaskToImage",
+      "pos": [
+        0,
+        420
+      ],
+      "size": [
+        400,
+        350
+      ],
+      "flags": {},
+      "order": 5,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "mask",
+          "type": "MASK",
+          "link": 5
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            6
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "MaskToImage"
+      },
+      "widgets_values": []
+    },
+    {
+      "id": 7,
+      "type": "ImageScaleBy",
+      "title": "PREVIEW ONLY / ImageScaleBy",
+      "pos": [
+        430,
+        420
+      ],
+      "size": [
+        400,
+        350
+      ],
+      "flags": {},
+      "order": 6,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "link": 6
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            7
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ImageScaleBy"
+      },
+      "widgets_values": [
+        "bilinear",
+        8.0
+      ]
+    },
+    {
+      "id": 8,
+      "type": "ImageToMask",
+      "title": "PREVIEW ONLY / ImageToMask",
+      "pos": [
+        860,
+        420
+      ],
+      "size": [
+        400,
+        350
+      ],
+      "flags": {},
+      "order": 7,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "link": 7
+        }
+      ],
+      "outputs": [
+        {
+          "name": "MASK",
+          "type": "MASK",
+          "links": [
+            8
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ImageToMask"
+      },
+      "widgets_values": [
+        "red"
+      ]
+    },
+    {
+      "id": 9,
+      "type": "InvertMask",
+      "title": "PREVIEW ONLY / InvertMask",
+      "pos": [
+        1290,
+        420
+      ],
+      "size": [
+        400,
+        350
+      ],
+      "flags": {},
+      "order": 8,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "mask",
+          "type": "MASK",
+          "link": 8
+        }
+      ],
+      "outputs": [
+        {
+          "name": "MASK",
+          "type": "MASK",
+          "links": [
+            10
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "InvertMask"
+      },
+      "widgets_values": []
+    },
+    {
+      "id": 10,
+      "type": "JoinImageWithAlpha",
+      "title": "PREVIEW ONLY / JoinImageWithAlpha",
+      "pos": [
+        1720,
+        420
+      ],
+      "size": [
+        400,
+        350
+      ],
+      "flags": {},
+      "order": 9,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "link": 9
+        },
+        {
+          "name": "alpha",
+          "type": "MASK",
+          "link": 10
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            3
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "JoinImageWithAlpha"
+      },
+      "widgets_values": []
+    },
+    {
+      "id": 11,
+      "type": "ImageScaleBy",
+      "title": "PREVIEW ONLY / ImageScaleBy",
+      "pos": [
+        0,
+        840
+      ],
+      "size": [
+        400,
+        350
+      ],
+      "flags": {},
+      "order": 10,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "link": 11
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            13
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ImageScaleBy"
+      },
+      "widgets_values": [
+        "lanczos",
+        2.0
+      ]
+    },
+    {
+      "id": 12,
+      "type": "SUPIR_model_loader",
+      "title": "PREVIEW ONLY / SUPIR_model_loader",
+      "pos": [
+        430,
+        840
+      ],
+      "size": [
+        400,
+        350
+      ],
+      "flags": {},
+      "order": 11,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "SUPIR_model",
+          "type": "SUPIRMODEL",
+          "links": [
+            16,
+            18
+          ],
+          "slot_index": 0
+        },
+        {
+          "name": "SUPIR_VAE",
+          "type": "SUPIRVAE",
+          "links": [
+            12
+          ],
+          "slot_index": 1
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "SUPIR_model_loader"
+      },
+      "widgets_values": [
+        "SUPIR-v0F_fp16.safetensors",
+        "dreamshaperXL_lightningDPMSDE.safetensors",
+        false,
+        "bf16"
+      ]
+    },
+    {
+      "id": 13,
+      "type": "SUPIR_first_stage",
+      "title": "PREVIEW ONLY / SUPIR_first_stage",
+      "pos": [
+        860,
+        840
+      ],
+      "size": [
+        400,
+        350
+      ],
+      "flags": {},
+      "order": 12,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "SUPIR_VAE",
+          "type": "SUPIRVAE",
+          "link": 12
+        },
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "link": 13
+        }
+      ],
+      "outputs": [
+        {
+          "name": "SUPIR_VAE",
+          "type": "SUPIRVAE",
+          "links": [
+            14,
+            22
+          ],
+          "slot_index": 0
+        },
+        {
+          "name": "denoised_image",
+          "type": "IMAGE",
+          "links": [
+            15
+          ],
+          "slot_index": 1
+        },
+        {
+          "name": "denoised_latents",
+          "type": "LATENT",
+          "links": [
+            17
+          ],
+          "slot_index": 2
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "SUPIR_first_stage"
+      },
+      "widgets_values": [
+        true,
+        512,
+        512,
+        "fp32"
+      ]
+    },
+    {
+      "id": 14,
+      "type": "SUPIR_encode",
+      "title": "PREVIEW ONLY / SUPIR_encode",
+      "pos": [
+        1290,
+        840
+      ],
+      "size": [
+        400,
+        350
+      ],
+      "flags": {},
+      "order": 13,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "SUPIR_VAE",
+          "type": "SUPIRVAE",
+          "link": 14
+        },
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "link": 15
+        }
+      ],
+      "outputs": [
+        {
+          "name": "latent",
+          "type": "LATENT",
+          "links": [
+            19
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "SUPIR_encode"
+      },
+      "widgets_values": [
+        true,
+        512,
+        "fp32"
+      ]
+    },
+    {
+      "id": 15,
+      "type": "SUPIR_conditioner",
+      "title": "PREVIEW ONLY / SUPIR_conditioner",
+      "pos": [
+        1720,
+        840
+      ],
+      "size": [
+        400,
+        350
+      ],
+      "flags": {},
+      "order": 14,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "SUPIR_model",
+          "type": "SUPIRMODEL",
+          "link": 16
+        },
+        {
+          "name": "latents",
+          "type": "LATENT",
+          "link": 17
+        }
+      ],
+      "outputs": [
+        {
+          "name": "positive",
+          "type": "SUPIR_cond_pos",
+          "links": [
+            20
+          ],
+          "slot_index": 0
+        },
+        {
+          "name": "negative",
+          "type": "SUPIR_cond_neg",
+          "links": [
+            21
+          ],
+          "slot_index": 1
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "SUPIR_conditioner"
+      },
+      "widgets_values": [
+        "game material texture, preserve original colors, material and pattern layout, subtle surface detail, flat diffuse lighting",
+        "new objects, changed pattern, glossy, specular highlights, shadows, blurry, seams"
+      ]
+    },
+    {
+      "id": 16,
+      "type": "SUPIR_sample",
+      "title": "PREVIEW ONLY / SUPIR_sample",
+      "pos": [
+        0,
+        1260
+      ],
+      "size": [
+        400,
+        350
+      ],
+      "flags": {},
+      "order": 15,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "SUPIR_model",
+          "type": "SUPIRMODEL",
+          "link": 18
+        },
+        {
+          "name": "latents",
+          "type": "LATENT",
+          "link": 19
+        },
+        {
+          "name": "positive",
+          "type": "SUPIR_cond_pos",
+          "link": 20
+        },
+        {
+          "name": "negative",
+          "type": "SUPIR_cond_neg",
+          "link": 21
+        }
+      ],
+      "outputs": [
+        {
+          "name": "latent",
+          "type": "LATENT",
+          "links": [
+            23
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "SUPIR_sample"
+      },
+      "widgets_values": [
+        531012038478315,
+        "fixed",
+        10,
+        3.0,
+        3.0,
+        1,
+        1.0,
+        1.0,
+        1.5,
+        1.0,
+        4.0,
+        false,
+        "TiledRestoreDPMPP2MSampler",
+        512,
+        256
+      ]
+    },
+    {
+      "id": 17,
+      "type": "SUPIR_decode",
+      "title": "PREVIEW ONLY / SUPIR_decode",
+      "pos": [
+        430,
+        1260
+      ],
+      "size": [
+        400,
+        350
+      ],
+      "flags": {},
+      "order": 16,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "SUPIR_VAE",
+          "type": "SUPIRVAE",
+          "link": 22
+        },
+        {
+          "name": "latents",
+          "type": "LATENT",
+          "link": 23
+        }
+      ],
+      "outputs": [
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "links": [
+            9
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "SUPIR_decode"
+      },
+      "widgets_values": [
+        true,
+        512,
+        "fp32"
+      ]
+    }
+  ],
+  "links": [
+    [
+      1,
+      2,
+      0,
+      3,
+      0,
+      "UPSCALE_MODEL"
+    ],
+    [
+      2,
+      1,
+      0,
+      3,
+      1,
+      "IMAGE"
+    ],
+    [
+      3,
+      10,
+      0,
+      4,
+      0,
+      "IMAGE"
+    ],
+    [
+      4,
+      1,
+      1,
+      5,
+      0,
+      "MASK"
+    ],
+    [
+      5,
+      5,
+      0,
+      6,
+      0,
+      "MASK"
+    ],
+    [
+      6,
+      6,
+      0,
+      7,
+      0,
+      "IMAGE"
+    ],
+    [
+      7,
+      7,
+      0,
+      8,
+      0,
+      "IMAGE"
+    ],
+    [
+      8,
+      8,
+      0,
+      9,
+      0,
+      "MASK"
+    ],
+    [
+      9,
+      17,
+      0,
+      10,
+      0,
+      "IMAGE"
+    ],
+    [
+      10,
+      9,
+      0,
+      10,
+      1,
+      "MASK"
+    ],
+    [
+      11,
+      3,
+      0,
+      11,
+      0,
+      "IMAGE"
+    ],
+    [
+      12,
+      12,
+      1,
+      13,
+      0,
+      "SUPIRVAE"
+    ],
+    [
+      13,
+      11,
+      0,
+      13,
+      1,
+      "IMAGE"
+    ],
+    [
+      14,
+      13,
+      0,
+      14,
+      0,
+      "SUPIRVAE"
+    ],
+    [
+      15,
+      13,
+      1,
+      14,
+      1,
+      "IMAGE"
+    ],
+    [
+      16,
+      12,
+      0,
+      15,
+      0,
+      "SUPIRMODEL"
+    ],
+    [
+      17,
+      13,
+      2,
+      15,
+      1,
+      "LATENT"
+    ],
+    [
+      18,
+      12,
+      0,
+      16,
+      0,
+      "SUPIRMODEL"
+    ],
+    [
+      19,
+      14,
+      0,
+      16,
+      1,
+      "LATENT"
+    ],
+    [
+      20,
+      15,
+      0,
+      16,
+      2,
+      "SUPIR_cond_pos"
+    ],
+    [
+      21,
+      15,
+      1,
+      16,
+      3,
+      "SUPIR_cond_neg"
+    ],
+    [
+      22,
+      13,
+      0,
+      17,
+      0,
+      "SUPIRVAE"
+    ],
+    [
+      23,
+      16,
+      0,
+      17,
+      1,
+      "LATENT"
+    ]
+  ],
+  "groups": [],
+  "config": {},
+  "extra": {},
+  "version": 0.4
+}

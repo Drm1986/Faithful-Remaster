@@ -1,0 +1,511 @@
+{
+  "1": {
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": "original_dump.png"
+    },
+    "_meta": {
+      "title": "Original binary-alpha UI texture"
+    }
+  },
+  "2": {
+    "class_type": "ImageScaleBy",
+    "inputs": {
+      "image": [
+        "15",
+        0
+      ],
+      "upscale_method": "lanczos",
+      "scale_by": 4
+    },
+    "_meta": {
+      "title": "SeedVR2 appearance upscale (final alpha is separate)"
+    }
+  },
+  "3": {
+    "class_type": "SeedVR2Preprocess",
+    "inputs": {
+      "resized_images": [
+        "2",
+        0
+      ]
+    },
+    "_meta": {
+      "title": "SeedVR2Preprocess"
+    }
+  },
+  "4": {
+    "class_type": "SaveImage",
+    "inputs": {
+      "images": [
+        "38",
+        0
+      ],
+      "filename_prefix": "faithful_ui_contour"
+    },
+    "_meta": {
+      "title": "FINAL UI contour preview"
+    }
+  },
+  "5": {
+    "class_type": "VAEEncodeTiled",
+    "inputs": {
+      "pixels": [
+        "3",
+        0
+      ],
+      "vae": [
+        "8",
+        0
+      ],
+      "tile_size": 512,
+      "overlap": 128,
+      "temporal_size": 4096,
+      "temporal_overlap": 8
+    },
+    "_meta": {
+      "title": "VAEEncodeTiled"
+    }
+  },
+  "6": {
+    "class_type": "KSampler",
+    "inputs": {
+      "model": [
+        "7",
+        0
+      ],
+      "positive": [
+        "9",
+        0
+      ],
+      "negative": [
+        "9",
+        1
+      ],
+      "latent_image": [
+        "5",
+        0
+      ],
+      "seed": 42,
+      "steps": 1,
+      "cfg": 1.0,
+      "sampler_name": "euler",
+      "scheduler": "simple",
+      "denoise": 1.0
+    },
+    "_meta": {
+      "title": "KSampler"
+    }
+  },
+  "7": {
+    "class_type": "UNETLoader",
+    "inputs": {
+      "unet_name": "seedvr2_3b_int8_convrot.safetensors",
+      "weight_dtype": "default"
+    },
+    "_meta": {
+      "title": "UNETLoader"
+    }
+  },
+  "8": {
+    "class_type": "VAELoader",
+    "inputs": {
+      "vae_name": "seedvr2_ema_vae_fp16.safetensors"
+    },
+    "_meta": {
+      "title": "VAELoader"
+    }
+  },
+  "9": {
+    "class_type": "SeedVR2Conditioning",
+    "inputs": {
+      "model": [
+        "7",
+        0
+      ],
+      "vae_conditioning": [
+        "5",
+        0
+      ]
+    },
+    "_meta": {
+      "title": "SeedVR2Conditioning"
+    }
+  },
+  "10": {
+    "class_type": "VAEDecodeTiled",
+    "inputs": {
+      "samples": [
+        "6",
+        0
+      ],
+      "vae": [
+        "8",
+        0
+      ],
+      "tile_size": 512,
+      "overlap": 128,
+      "temporal_size": 4096,
+      "temporal_overlap": 8
+    },
+    "_meta": {
+      "title": "VAEDecodeTiled"
+    }
+  },
+  "11": {
+    "class_type": "SeedVR2PostProcessing",
+    "inputs": {
+      "images": [
+        "10",
+        0
+      ],
+      "original_resized_images": [
+        "2",
+        0
+      ],
+      "color_correction_method": "none"
+    },
+    "_meta": {
+      "title": "SeedVR2PostProcessing"
+    }
+  },
+  "15": {
+    "class_type": "JoinImageWithAlpha",
+    "inputs": {
+      "image": [
+        "1",
+        0
+      ],
+      "alpha": [
+        "1",
+        1
+      ]
+    },
+    "_meta": {
+      "title": "JoinImageWithAlpha"
+    }
+  },
+  "20": {
+    "class_type": "InvertMask",
+    "inputs": {
+      "mask": [
+        "1",
+        1
+      ]
+    },
+    "_meta": {
+      "title": "Original opacity / no AI mask"
+    }
+  },
+  "21": {
+    "class_type": "MaskToImage",
+    "inputs": {
+      "mask": [
+        "20",
+        0
+      ]
+    },
+    "_meta": {
+      "title": "MaskToImage"
+    }
+  },
+  "22": {
+    "class_type": "ImageScaleBy",
+    "inputs": {
+      "image": [
+        "21",
+        0
+      ],
+      "upscale_method": "bilinear",
+      "scale_by": 4
+    },
+    "_meta": {
+      "title": "Opacity bilinear upscale / no Lanczos halo"
+    }
+  },
+  "23": {
+    "class_type": "ImageToMask",
+    "inputs": {
+      "image": [
+        "22",
+        0
+      ],
+      "channel": "red"
+    },
+    "_meta": {
+      "title": "ImageToMask"
+    }
+  },
+  "24": {
+    "class_type": "ThresholdMask",
+    "inputs": {
+      "mask": [
+        "23",
+        0
+      ],
+      "value": 0.96
+    },
+    "_meta": {
+      "title": "ThresholdMask"
+    }
+  },
+  "25": {
+    "class_type": "GrowMask",
+    "inputs": {
+      "mask": [
+        "24",
+        0
+      ],
+      "expand": -1,
+      "tapered_corners": false
+    },
+    "_meta": {
+      "title": "Keep generated interior beyond one-pixel rim"
+    }
+  },
+  "26": {
+    "class_type": "InvertMask",
+    "inputs": {
+      "mask": [
+        "25",
+        0
+      ]
+    },
+    "_meta": {
+      "title": "Only silhouette rim is editable"
+    }
+  },
+  "27": {
+    "class_type": "ImageBlur",
+    "inputs": {
+      "image": [
+        "11",
+        0
+      ],
+      "blur_radius": 2,
+      "sigma": 0.35
+    },
+    "_meta": {
+      "title": "Mild contour color cleanup (masked)"
+    }
+  },
+  "28": {
+    "class_type": "ImageCompositeMasked",
+    "inputs": {
+      "destination": [
+        "11",
+        0
+      ],
+      "source": [
+        "27",
+        0
+      ],
+      "x": 0,
+      "y": 0,
+      "resize_source": false,
+      "mask": [
+        "26",
+        0
+      ]
+    },
+    "_meta": {
+      "title": "SeedVR2 interior remains exact"
+    }
+  },
+  "29": {
+    "class_type": "ImageBlur",
+    "inputs": {
+      "image": [
+        "22",
+        0
+      ],
+      "blur_radius": 5,
+      "sigma": 0.3
+    },
+    "_meta": {
+      "title": "Smooth original silhouette, not generated geometry"
+    }
+  },
+  "30": {
+    "class_type": "ImageToMask",
+    "inputs": {
+      "image": [
+        "29",
+        0
+      ],
+      "channel": "red"
+    },
+    "_meta": {
+      "title": "ImageToMask"
+    }
+  },
+  "31": {
+    "class_type": "GetImageSize",
+    "inputs": {
+      "image": [
+        "11",
+        0
+      ]
+    },
+    "_meta": {
+      "title": "GetImageSize"
+    }
+  },
+  "32": {
+    "class_type": "SolidMask",
+    "inputs": {
+      "value": 0.23529411764705882,
+      "width": [
+        "31",
+        0
+      ],
+      "height": [
+        "31",
+        1
+      ]
+    },
+    "_meta": {
+      "title": "SolidMask"
+    }
+  },
+  "33": {
+    "class_type": "MaskComposite",
+    "inputs": {
+      "destination": [
+        "30",
+        0
+      ],
+      "source": [
+        "32",
+        0
+      ],
+      "x": 0,
+      "y": 0,
+      "operation": "subtract"
+    },
+    "_meta": {
+      "title": "MaskComposite"
+    }
+  },
+  "34": {
+    "class_type": "SolidMask",
+    "inputs": {
+      "value": 0.8888888888888888,
+      "width": [
+        "31",
+        0
+      ],
+      "height": [
+        "31",
+        1
+      ]
+    },
+    "_meta": {
+      "title": "SolidMask"
+    }
+  },
+  "35": {
+    "class_type": "MaskComposite",
+    "inputs": {
+      "destination": [
+        "33",
+        0
+      ],
+      "source": [
+        "34",
+        0
+      ],
+      "x": 0,
+      "y": 0,
+      "operation": "multiply"
+    },
+    "_meta": {
+      "title": "MaskComposite"
+    }
+  },
+  "36": {
+    "class_type": "MaskComposite",
+    "inputs": {
+      "destination": [
+        "33",
+        0
+      ],
+      "source": [
+        "35",
+        0
+      ],
+      "x": 0,
+      "y": 0,
+      "operation": "add"
+    },
+    "_meta": {
+      "title": "Restore crisp alpha coverage transition"
+    }
+  },
+  "37": {
+    "class_type": "InvertMask",
+    "inputs": {
+      "mask": [
+        "36",
+        0
+      ]
+    },
+    "_meta": {
+      "title": "InvertMask"
+    }
+  },
+  "38": {
+    "class_type": "JoinImageWithAlpha",
+    "inputs": {
+      "image": [
+        "28",
+        0
+      ],
+      "alpha": [
+        "37",
+        0
+      ]
+    },
+    "_meta": {
+      "title": "Original-driven alpha + protected SeedVR2 material"
+    }
+  },
+  "39": {
+    "class_type": "SaveImage",
+    "inputs": {
+      "images": [
+        "11",
+        0
+      ],
+      "filename_prefix": "faithful_ui_raw"
+    },
+    "_meta": {
+      "title": "Unchanged SeedVR2 input"
+    }
+  },
+  "40": {
+    "class_type": "MaskToImage",
+    "inputs": {
+      "mask": [
+        "26",
+        0
+      ]
+    },
+    "_meta": {
+      "title": "MaskToImage"
+    }
+  },
+  "41": {
+    "class_type": "SaveImage",
+    "inputs": {
+      "images": [
+        "40",
+        0
+      ],
+      "filename_prefix": "faithful_ui_contour_mask"
+    },
+    "_meta": {
+      "title": "White = editable rim / black = exact interior"
+    }
+  }
+}
