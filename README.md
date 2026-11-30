@@ -1,10 +1,10 @@
 # Faithful Remaster
 
-**Current release: [v11.10.91](https://github.com/Drm1986/Faithful-Remaster/releases/tag/v11.10.91)**
+**Current release: [v11.10.91](https://github.com/EmuDenXR/Faithful-Remaster/releases/tag/v11.10.91)**
 
 A Windows workspace for live emulator texture replacement. Watch an emulator's dump folder, recover textures through ComfyUI, compare results and write replacements with the original filenames and folder mappings.
 
-[Download Windows ZIP](https://github.com/Drm1986/Faithful-Remaster/releases/latest) · [Release notes](RELEASE_NOTES_v11.10.91.md) · [Setup tutorial](docs/GETTING_STARTED_TUTORIAL.md) · [Showcase video](https://www.youtube.com/watch?v=7NyKl2O9K_I&t=271s)
+[Download Windows ZIP](https://github.com/EmuDenXR/Faithful-Remaster/releases/latest) · [Release notes](RELEASE_NOTES_v11.10.91.md) · [Setup tutorial](docs/GETTING_STARTED_TUTORIAL.md) · [Showcase video](https://www.youtube.com/watch?v=7NyKl2O9K_I&t=271s)
 
 ## What's new
 
