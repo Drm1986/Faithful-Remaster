@@ -3,9 +3,9 @@ from pathlib import Path
 import os
 import uuid
 import math
-from PIL import Image, ImageChops, ImageFilter
+from PIL import Image, ImageChops, ImageFilter, ImageStat
 
-VERSION = 'recovery-original-alpha-all-workflows-v7'
+VERSION = 'independent-rgb-and-processed-alpha-v8'
 DETAIL_RECOVERY_PROFILES = frozenset(('fruitful_seed','strong_believer'))
 RETIRED_SETTINGS = frozenset(('alpha_resize_method','alpha_source','alpha_feather_radius',
     'fix_alpha_edge_bleed','alpha_bleed_iterations','alpha_edge_threshold',
@@ -88,24 +88,24 @@ def transparency_info(path, material=None):
         glow = is_luminance_glow(image)
         protected = hist[0]==image.width*image.height or glow or material == 'Effect / Glow'
         edge_alpha = bool(soft) and has_edge_alpha(alpha)
+        flat_visible_rgb = bool(soft) and all(hi-lo<=2 for lo,hi in ImageStat.Stat(image.convert('RGB'),alpha).extrema)
         return {'size': image.size, 'transparent': alpha.getextrema()[0] < 255,
                 'soft': bool(soft), 'soft_fraction': soft/(image.width*image.height),
                 'edge_alpha': edge_alpha, 'continuous_alpha': bool(soft) and not edge_alpha,
                 'protected_effect': protected,
                 'luminance_glow': glow,
+                'flat_visible_rgb': flat_visible_rgb,
                 'effect_safe': bool(soft) or protected,
                 'kind': 'soft' if soft else 'cutout' if hist[0] else 'opaque'}
 
 
 def surface_for_profile(profile, surface):
     result = dict(surface)
-    if (profile.get('id') in DETAIL_RECOVERY_PROFILES
-            or (profile.get('id')=='midway' and surface.get('edge_alpha'))):
-        # Antialiased Clean Heart cutouts are not effects either. Ambiguous
-        # continuous Clean opacity keeps its conservative protected route.
-        # Soft opacity is not proof of an effect. Keep RGB independent of it;
-        # preserve uncertain/continuous alpha instead of learning its opacity.
-        result['effect_safe'] = surface['protected_effect']
+    if profile.get('id') in DETAIL_RECOVERY_PROFILES or profile.get('id')=='midway':
+        # Soft opacity alone must not bypass RGB recovery. Preserve continuous
+        # alpha independently; only explicit/detected effects bypass RGB too.
+        result['effect_safe'] = surface['protected_effect'] or (
+            profile.get('id')=='midway' and surface.get('continuous_alpha') and surface.get('flat_visible_rgb',False))
     return result
 
 

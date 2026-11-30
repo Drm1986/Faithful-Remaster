@@ -438,6 +438,27 @@ class CoreTests(unittest.TestCase):
         with Image.open(self.output) as actual:
             self.assertEqual(actual.tobytes(),Image.merge('RGBA',(alpha,alpha,alpha,alpha)).tobytes())
 
+    def test_processed_stencil_survives_worker_and_compare_without_source_reset(self):
+        for pid,name in (('strong_believer','Strong Believer'),('fruitful_seed','Fruitful Seed')):
+            with self.subTest(mode=name):
+                mask=self.white_stencil();mask.putpixel((45,45),220)
+                self.profile.update(id=pid,name=name,alpha_policy='workflow')
+                self.cfg.update(faithfulness_preset=name,target_output_resolution='Workflow native (4x)',
+                                overwrite=True,ignore_existing_silently=False)
+                self.assertNotEqual(mask.tobytes(),core.original_alpha(self.source,mask.size).tobytes())
+                def run(*args,**kwargs):
+                    graph=kwargs['workflow_override']
+                    self.assertEqual(graph['4']['inputs']['images'],['112',0])
+                    self.assertNotIn('KSampler',[n['class_type'] for n in graph.values()])
+                    dest=self.root/'processed-mask.png';mask.convert('RGB').save(dest);return dest
+                with patch.object(universal,'run_backend_workflow_to_file',side_effect=run):
+                    self.assertEqual(self.worker().process_one(self.source),'done')
+                    preview=universal.generate_mode_comparison_output(fr,self.source,self.cfg,name,force=True)
+                for path in (self.output,preview['path']):
+                    with Image.open(path) as actual:
+                        self.assertEqual(actual.getchannel('A').tobytes(),mask.tobytes())
+                        self.assertEqual(actual.getchannel('R').tobytes(),mask.tobytes())
+
     def test_white_stencil_preview_uses_same_mask_only_route(self):
         alpha=self.white_stencil()
         def run(*_,**kwargs):

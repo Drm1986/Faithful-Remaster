@@ -4,7 +4,7 @@ from pathlib import Path
 from PIL import Image
 import texture_core
 
-VERSION = 'white-opacity-stencil-v1'
+VERSION = 'white-opacity-stencil-processed-mask-v2'
 
 
 def detect(path, profile, surface):
@@ -50,13 +50,16 @@ def alpha_only_workflow(profile):
     return {key:node for key,node in graph.items() if key in needed}
 
 
-def compose(alpha_image, contract, *, source=None):
+def compose(alpha_image, contract, *, source=None, use_source_alpha=False, from_rgba=False):
     with Image.open(alpha_image) as image:
-        alpha=image.convert('RGB').getchannel('R')
-    if source is not None:
+        alpha=image.convert('RGBA').getchannel('A') if from_rgba else image.convert('RGB').getchannel('R')
+    if use_source_alpha:
+        if source is None:raise ValueError('Source is required for source-alpha composition')
         alpha=texture_core.original_alpha(source,alpha.size)
     color=alpha if contract['encoding']=='premultiplied' else Image.new('L',alpha.size,255)
     texture_core._save(Image.merge('RGBA',(color,color,color,alpha)),alpha_image)
+    if source is not None:
+        texture_core.validate_processed_alpha(source,alpha_image)
 
 
 def validate(path, contract):

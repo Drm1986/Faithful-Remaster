@@ -194,6 +194,15 @@
 
 # Changelog
 
+## 11.10.94
+
+- Fix general white-stencil processing: retain processed Separate Alpha in production,
+  Compare and final RGBA composition; preserve straight/premultiplied RGB conventions.
+- Recover Clean Heart RGB for nonuniform-color continuous-alpha textures while
+  preserving source opacity. Keep explicit/detected and flat-color effects protected.
+- Version the shared alpha/stencil cache policies. Validate with arbitrary synthetic
+  inputs plus the exact reported assets, real 4x/8x jobs and cache replay.
+
 ## 11.10.93
 
 - Replace the Python-dependent release launcher with a complete standalone Windows

@@ -2,13 +2,17 @@
 
 <p align="center"><img src="assets/faithful_remaster_icon_256.png" alt="Faithful Remaster texture restoration icon" width="144" height="144"></p>
 
-**Current release: [v11.10.93](https://github.com/EmuDenXR/Faithful-Remaster/releases/tag/v11.10.93)**
+**Current release: [v11.10.94](https://github.com/EmuDenXR/Faithful-Remaster/releases/tag/v11.10.94)**
 
 A Windows workspace for live emulator texture replacement. Watch an emulator's dump folder, recover textures through ComfyUI, compare results and write replacements with the original filenames and folder mappings.
 
-[Download Windows ZIP](https://github.com/EmuDenXR/Faithful-Remaster/releases/latest) · [Release notes](RELEASE_NOTES_v11.10.93.md) · [Setup tutorial](docs/GETTING_STARTED_TUTORIAL.md) · [Showcase video](https://www.youtube.com/watch?v=7NyKl2O9K_I&t=271s)
+[Download Windows ZIP](https://github.com/EmuDenXR/Faithful-Remaster/releases/latest) · [Release notes](RELEASE_NOTES_v11.10.94.md) · [Setup tutorial](docs/GETTING_STARTED_TUTORIAL.md) · [Showcase video](https://www.youtube.com/watch?v=7NyKl2O9K_I&t=271s)
 
 ## What's new
+
+- **General recovery routing fixes:** retain processed stencil alpha, and recover
+  Clean Heart RGB on nonuniform-color continuous-alpha textures. Shared rules apply
+  by pixel data, with protected effects retained. [Scope and tests](docs/GENERAL_RECOVERY_ROUTING.md).
 
 - **Standalone Windows fix:** Python, Tk and Pillow are now included in the Windows
   ZIP. Fixes the "Python was not found" error from the old launcher-only download.
@@ -66,7 +70,7 @@ Dolphin, PPSSPP, PCSX2, DuckStation, Azahar/Citra, RMG/Project64 and Flycast, wi
 
 ## Validation and development
 
-**188 automated tests passed**, including Tk UI, routing, alpha, effects, stencils, caches and fail-closed SR/Material Lab behavior. Real isolated Worker runs covered Fruitful output sizes and cutout alpha/Compare/cache in all three modes. Original game/dump files were unchanged. These checks do not prove visual superiority; gameplay/VR review remains necessary. Local test textures/screenshots are not distributed.
+**193 automated tests passed**, including Tk UI, general routing, alpha, effects, stencils, caches and fail-closed SR/Material Lab behavior. Real isolated Worker runs covered Fruitful output sizes and cutout alpha/Compare/cache in all three modes, plus the reported resize-only cases at 4x/8x. Original game/dump files were unchanged. These checks do not prove visual superiority; gameplay/VR review remains necessary. Local test textures/screenshots are not distributed.
 
 ```powershell
 py -m unittest discover -s tests -p "test_*.py"

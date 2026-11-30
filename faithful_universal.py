@@ -954,7 +954,7 @@ def _patch_worker(fr):
                 small_recovery=False
                 stencil['alpha_workflow_sha256']=fr.workflow_file_fingerprint(fr.APP_DIR/'workflows/Faithful_Alpha_Workflow_API.json')
             alpha_route = texture_core.alpha_route(workflow_profile,alpha_info)
-            if thin_recovery or stencil or backend_kind != 'comfyui':
+            if thin_recovery or backend_kind != 'comfyui':
                 alpha_route['mode']='source'
             processed_alpha = alpha_route['mode']=='processed-workflow'
             native_only = bool(workflow_profile.get('native_size_only',False))
@@ -1007,7 +1007,7 @@ def _patch_worker(fr):
                 if output_scale != 4:
                     raise ValueError('Safe cutout SR requires a 4x workflow profile')
                 self.log('Binary cutout: learned RGB SR; opacity handled independently')
-            if processed_alpha and workflow_profile.get('id') in ('midway','strong_believer'):
+            if processed_alpha and not stencil and workflow_profile.get('id') in ('midway','strong_believer'):
                 from separate_alpha_workflow import attach
                 if workflow_override is None:
                     workflow_override = json.loads(Path(workflow_profile['api_path']).read_text(encoding='utf-8-sig'))
@@ -1135,7 +1135,8 @@ def _patch_worker(fr):
                 )
             temporary_paths.append(Path(temp_png))
             if stencil:
-                texture_stencil.compose(temp_png,stencil,source=path)
+                texture_stencil.compose(temp_png,stencil,source=path,
+                                        use_source_alpha=alpha_route['mode']!='processed-workflow')
                 texture_stencil.validate(temp_png,stencil)
             if strip and not alpha_info['effect_safe']:
                 crop_strip_output(fr, temp_png, strip_info, output_scale)
@@ -1164,7 +1165,8 @@ def _patch_worker(fr):
                 texture_core.resize_effect(path, temp_png, expected_final_size)
             texture_core.finalize_route_alpha(path,temp_png,alpha_route)
             if stencil:
-                texture_stencil.compose(temp_png,stencil,source=path)
+                texture_stencil.compose(temp_png,stencil,source=path,from_rgba=True,
+                                        use_source_alpha=alpha_route['mode']!='processed-workflow')
                 texture_stencil.validate(temp_png,stencil)
             if recovery_profile.get('id') in texture_core.DETAIL_RECOVERY_PROFILES and not alpha_info['effect_safe']:
                 fidelity = texture_fidelity.enforce(path,temp_png,allow_source_recovery=thin_recovery or small_recovery,log=self.log,
@@ -1317,7 +1319,7 @@ def generate_mode_comparison_output(fr, source_path, cfg, preset, force=False, l
     alpha = bool(cfg.get("preserve_alpha", True) and fr.has_alpha(source_path))
     source_digest = fr.sha1_file(source_path)
     alpha_route = texture_core.alpha_route(workflow_profile, info)
-    if thin_recovery or stencil or backend_kind != 'comfyui':
+    if thin_recovery or backend_kind != 'comfyui':
         alpha_route['mode']='source'
     route_fingerprint = {
         "pipeline": getattr(fr, "PROCESSING_PIPELINE_VERSION", _UNIVERSAL_LAYER_VERSION),
@@ -1372,7 +1374,7 @@ def generate_mode_comparison_output(fr, source_path, cfg, preset, force=False, l
             else:
                 override = (fr.make_detail_sr_api_workflow(fr.sr_upscale_model_from_workflow(workflow_profile))
                             if alpha and (workflow_profile.get('id')!='fruitful_seed' or alpha_route['mode']!='processed-workflow') else None)
-            if alpha_route['mode']=='processed-workflow' and workflow_profile.get('id') in ('midway','strong_believer'):
+            if alpha_route['mode']=='processed-workflow' and not stencil and workflow_profile.get('id') in ('midway','strong_believer'):
                 from separate_alpha_workflow import attach
                 if override is None:
                     override = json.loads(Path(workflow_profile['api_path']).read_text(encoding='utf-8-sig'))
@@ -1385,7 +1387,8 @@ def generate_mode_comparison_output(fr, source_path, cfg, preset, force=False, l
         temp_png = Path(temp_png)
         temporary.append(temp_png)
         if stencil:
-            texture_stencil.compose(temp_png,stencil,source=source_path)
+            texture_stencil.compose(temp_png,stencil,source=source_path,
+                                    use_source_alpha=alpha_route['mode']!='processed-workflow')
             texture_stencil.validate(temp_png,stencil)
         fr.validate_image_file(temp_png, expected_size, label=f"{preset} comparison workflow output")
 
