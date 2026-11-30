@@ -194,6 +194,13 @@
 
 # Changelog
 
+## 11.10.92
+
+- Integrate the new transparent texture-restoration icon into all app PNG/ICO
+  assets, the native Windows launcher resource and shortcut defaults.
+- Display the same branding on the GitHub README and distribute a refreshed
+  Windows package. Texture processing behavior is unchanged from 11.10.91.
+
 ## 11.10.91
 
 - Enable the existing Separate Alpha workflow for Clean Heart and Strong Believer
