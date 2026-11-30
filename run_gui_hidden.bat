@@ -1,6 +1,10 @@
 @echo off
 setlocal
 cd /d "%~dp0"
+if exist "%~dp0Faithful Remaster.exe" (
+  start "Faithful Remaster" "%~dp0Faithful Remaster.exe"
+  exit /b 0
+)
 set "SCRIPT=%~dp0faithful_remaster.py"
 
 where pyw >nul 2>nul

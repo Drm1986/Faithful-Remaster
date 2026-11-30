@@ -2,13 +2,16 @@
 
 <p align="center"><img src="assets/faithful_remaster_icon_256.png" alt="Faithful Remaster texture restoration icon" width="144" height="144"></p>
 
-**Current release: [v11.10.92](https://github.com/EmuDenXR/Faithful-Remaster/releases/tag/v11.10.92)**
+**Current release: [v11.10.93](https://github.com/EmuDenXR/Faithful-Remaster/releases/tag/v11.10.93)**
 
 A Windows workspace for live emulator texture replacement. Watch an emulator's dump folder, recover textures through ComfyUI, compare results and write replacements with the original filenames and folder mappings.
 
-[Download Windows ZIP](https://github.com/EmuDenXR/Faithful-Remaster/releases/latest) · [Release notes](RELEASE_NOTES_v11.10.92.md) · [Setup tutorial](docs/GETTING_STARTED_TUTORIAL.md) · [Showcase video](https://www.youtube.com/watch?v=7NyKl2O9K_I&t=271s)
+[Download Windows ZIP](https://github.com/EmuDenXR/Faithful-Remaster/releases/latest) · [Release notes](RELEASE_NOTES_v11.10.93.md) · [Setup tutorial](docs/GETTING_STARTED_TUTORIAL.md) · [Showcase video](https://www.youtube.com/watch?v=7NyKl2O9K_I&t=271s)
 
 ## What's new
+
+- **Standalone Windows fix:** Python, Tk and Pillow are now included in the Windows
+  ZIP. Fixes the "Python was not found" error from the old launcher-only download.
 
 - **Integrated app icon:** the new texture-restoration mark is ready in the EXE,
   app header, window/taskbar and desktop shortcut assets. No manual icon selection.
@@ -33,13 +36,8 @@ No profile is best for every asset. Compare originals and candidates, especially
 ## Install / upgrade
 
 1. Extract the Windows ZIP into a new folder. Keep your previous version for rollback.
-2. Install [Python for Windows](https://www.python.org/downloads/windows/) with Tkinter and the Python launcher, then run:
-
-   ```powershell
-   py -m pip install -r requirements.txt
-   ```
-
-3. Open **Faithful Remaster.exe** or **Run Faithful Remaster.cmd**. The EXE is a small native launcher; Python is not bundled. Keep it next to the included Python files. A source checkout can use the CMD directly.
+2. Keep the entire extracted folder together, including DLLs and runtime/data folders.
+3. Open **Faithful Remaster.exe** or **Run Faithful Remaster.cmd**. **The Windows release needs no separate Python installation or PATH changes.** A source checkout still needs Python/Tkinter and `py -m pip install -r requirements.txt`; use its CMD launcher.
 4. Install/configure ComfyUI and the models below. Start its API, normally `http://127.0.0.1:8188`.
 5. Create/discover a game profile, set Dump and Load/Replacement folders, choose a mode, validate the profile and test ComfyUI before **Start Watching**.
 
@@ -75,5 +73,7 @@ py -m unittest discover -s tests -p "test_*.py"
 ```
 
 Main app: `faithful_remaster.py`; integration: `faithful_universal.py`; graphs: `workflows/`; documentation: `docs/`. Older guides record historical behavior; current release notes and current guides take precedence.
+
+[Reproducible standalone Windows build and startup verification](docs/WINDOWS_STANDALONE.md)
 
 [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [License](LICENSE)

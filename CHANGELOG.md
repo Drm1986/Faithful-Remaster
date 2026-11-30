@@ -194,6 +194,13 @@
 
 # Changelog
 
+## 11.10.93
+
+- Replace the Python-dependent release launcher with a complete standalone Windows
+  bundle containing Python, Tcl/Tk, Pillow and application modules.
+- Add a reproducible PyInstaller build and frozen GUI startup check. Windows ZIP
+  launchers/shortcuts use the bundled executable; source requirements stay separate.
+
 ## 11.10.92
 
 - Integrate the new transparent texture-restoration icon into all app PNG/ICO
