@@ -194,6 +194,13 @@
 
 # Changelog
 
+## 11.10.95
+
+- Include required SSL runtime support data in frozen Windows releases; fix false
+  Offline/Errno 2 and unnecessary backend restart attempts without weakening TLS.
+- Extend frozen checks to TLS context creation and optional real ComfyUI image
+  roundtrip; correct outdated transparency guidance in Settings.
+
 ## 11.10.94
 
 - Fix general white-stencil processing: retain processed Separate Alpha in production,

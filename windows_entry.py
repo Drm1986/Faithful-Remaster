@@ -20,6 +20,8 @@ def main():
     import separate_alpha_workflow
     import material_comparison
     import seedvr2_zero_noise
+    import ssl
+    tls_context=ssl.create_default_context()
     from strong_believer_detail import build_graph
     # Exercise data paths used by modules, not only the main application.
     assert separate_alpha_workflow.ALPHA_PATH.is_file()
@@ -36,12 +38,35 @@ def main():
             'pillow_extension':PIL._imaging.__file__,'tk_extension':_tkinter.__file__,
             'native_icon_applied':fr.apply_native_windows_icon(app,app._app_icon_ico),
             'header_icon_loaded':app._header_logo_photo is not None,
-            'app_icon_loaded':app._app_icon_photo is not None,'gui_constructed':True}
+            'app_icon_loaded':app._app_icon_photo is not None,'gui_constructed':True,
+            'ssl_context_created':True}
+    report['tls_verification_required']=tls_context.verify_mode==ssl.CERT_REQUIRED and tls_context.check_hostname
+    diagnostic_url=os.environ.get('FAITHFUL_SMOKE_COMFY_URL')
+    if diagnostic_url:
+        report['backend_status']=fr.check_comfy_status(diagnostic_url)
+        try:
+            report['backend_system_stats']=fr.get_json(diagnostic_url.rstrip('/')+'/system_stats')
+            if os.environ.get('FAITHFUL_SMOKE_COMFY_ROUNDTRIP')=='1':
+                from PIL import Image
+                source=destination.parent/'network-test-source.png'
+                Image.new('RGB',(32,32),(30,140,90)).save(source)
+                graph={'1':{'class_type':'LoadImage','inputs':{'image':'input.png'}},
+                       '2':{'class_type':'ImageScaleBy','inputs':{'image':['1',0],'scale_by':4,'upscale_method':'lanczos'}},
+                       '4':{'class_type':'SaveImage','inputs':{'images':['2',0],'filename_prefix':'faithful_packaging_network_test'}}}
+                result=fr.run_comfy_image_workflow_to_file(diagnostic_url,graph,source,'1','4',
+                    'faithful_packaging_network_test',120)
+                fr.validate_image_file(result,(128,128))
+                report['comfy_upload_prompt_poll_download_passed']=True
+                Path(result).unlink(missing_ok=True)
+        except Exception:
+            report['backend_traceback']=traceback.format_exc()
     destination.parent.mkdir(parents=True,exist_ok=True)
     destination.write_text(json.dumps(report,indent=2),encoding='utf-8')
     for callback in app.tk.call('after','info'):
         app.after_cancel(callback)
     app.destroy()
+    if diagnostic_url and (not report['backend_status']['online'] or 'backend_traceback' in report):
+        raise RuntimeError('Frozen backend check failed; inspect '+str(destination))
 
 
 if __name__=='__main__':

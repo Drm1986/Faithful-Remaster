@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import ssl
 import zipfile
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -20,6 +21,10 @@ for module in ROOT.glob('*.py'):
 command.append(str(ROOT/'windows_entry.py'))
 subprocess.run(command,cwd=ROOT,check=True)
 bundle=DIST/'Faithful Remaster'
+# Some Python distributions add a required SSL sidecar beside ssl.py. Preserve
+# that distribution's certificate policy/data instead of disabling verification.
+ssl_sidecar=Path(ssl.__file__).with_name('codex-rejected-cas.pem')
+if ssl_sidecar.is_file():shutil.copyfile(ssl_sidecar,bundle/ssl_sidecar.name)
 for directory in ('assets','workflows','backends','artwork','docs'):
     shutil.copytree(ROOT/directory,bundle/directory,dirs_exist_ok=True)
 for name in ('VERSION','README.md','CHANGELOG.md','LICENSE','CONTRIBUTING.md',f'RELEASE_NOTES_v{VERSION}.md'):

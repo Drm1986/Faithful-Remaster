@@ -14058,7 +14058,7 @@ class V11App(App):
         alpha = self.section(self.tab_workflows, "Transparency preservation")
         self.alpha_workflow_var = tk.BooleanVar(value=False)
         self.alpha_wf_invert_var = tk.BooleanVar(value=False)
-        tk.Label(alpha, text="Original game opacity is always preserved. Soft effects bypass diffusion; cutouts use RGB SR only.\nNo AI alpha model, inversion, threshold or edge-bleed tuning is needed.",
+        tk.Label(alpha, text="Eligible cutouts use the existing Separate Alpha workflow (UltraSharpV2) after RGB recovery.\nContinuous opacity is preserved independently; detected or tagged glows keep their protected route.",
                  justify="left", anchor="w", wraplength=850).pack(fill="x", padx=12, pady=10)
 
         comfy = self.section(self.tab_workflows, "Legacy ComfyUI adapter")

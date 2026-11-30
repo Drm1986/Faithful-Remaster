@@ -2,13 +2,17 @@
 
 <p align="center"><img src="assets/faithful_remaster_icon_256.png" alt="Faithful Remaster texture restoration icon" width="144" height="144"></p>
 
-**Current release: [v11.10.94](https://github.com/EmuDenXR/Faithful-Remaster/releases/tag/v11.10.94)**
+**Current release: [v11.10.95](https://github.com/EmuDenXR/Faithful-Remaster/releases/tag/v11.10.95)**
 
 A Windows workspace for live emulator texture replacement. Watch an emulator's dump folder, recover textures through ComfyUI, compare results and write replacements with the original filenames and folder mappings.
 
-[Download Windows ZIP](https://github.com/EmuDenXR/Faithful-Remaster/releases/latest) · [Release notes](RELEASE_NOTES_v11.10.94.md) · [Setup tutorial](docs/GETTING_STARTED_TUTORIAL.md) · [Showcase video](https://www.youtube.com/watch?v=7NyKl2O9K_I&t=271s)
+[Download Windows ZIP](https://github.com/EmuDenXR/Faithful-Remaster/releases/latest) · [Release notes](RELEASE_NOTES_v11.10.95.md) · [Setup tutorial](docs/GETTING_STARTED_TUTORIAL.md) · [Showcase video](https://www.youtube.com/watch?v=7NyKl2O9K_I&t=271s)
 
 ## What's new
+
+- **Standalone backend connectivity:** fixes a missing SSL runtime data file that
+  caused false Offline/Errno 2 status. Frozen validation now covers real API image
+  upload, prompt submission and download. [Details](docs/FROZEN_BACKEND_CONNECTIVITY.md).
 
 - **General recovery routing fixes:** retain processed stencil alpha, and recover
   Clean Heart RGB on nonuniform-color continuous-alpha textures. Shared rules apply

@@ -37,6 +37,12 @@ assert Path(data['app_dir']).resolve()==bundle.resolve()
 for field in ('pillow_extension','tk_extension'):
     assert Path(data[field]).resolve().is_relative_to(bundle.resolve()),data[field]
 assert data['native_icon_applied'] and data['header_icon_loaded'] and data['app_icon_loaded']
+assert data['ssl_context_created']
+assert data['tls_verification_required']
+if env.get('FAITHFUL_SMOKE_COMFY_URL'):
+    assert data['backend_status']['online']
+    if env.get('FAITHFUL_SMOKE_COMFY_ROUNDTRIP')=='1':
+        assert data['comfy_upload_prompt_poll_download_passed']
 assert data['profiles']==['Clean Heart','Strong Believer','Fruitful Seed']
 data['no_python_on_path']=True
 data['unrelated_cwd']=True
