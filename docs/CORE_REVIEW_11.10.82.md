@@ -1,3 +1,5 @@
+> **Archived development / experiment note.** This describes an earlier build or experiment and can contain superseded model, alpha, resolution or setup instructions. For the current release use the [documentation index](README.md). Private validation paths/scripts and test images mentioned below are not part of the public download.
+
 # Core review and validation: 11.10.82-dev
 
 ## What was reviewed

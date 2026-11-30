@@ -1,3 +1,5 @@
+> **Archived development / experiment note.** This describes an earlier build or experiment and can contain superseded model, alpha, resolution or setup instructions. For the current release use the [documentation index](README.md). Private validation paths/scripts and test images mentioned below are not part of the public download.
+
 # White logo / registered mark recovery — 11.10.86-dev
 
 For the supplied 64×64 Nintendo-logo texture `CONKER BFD#1B9BE422#4#1_all.png`, source R/G/B values exactly equal original alpha. It is a white opacity-defined stencil, stored with color following opacity. SeedVR2 redrew the small ® as a ring in RGB even though the Separate Alpha output still contained the R. The existing source-detail floor passed the overall image and did not detect this tiny semantic change.

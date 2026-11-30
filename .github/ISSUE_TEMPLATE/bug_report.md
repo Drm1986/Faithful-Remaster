@@ -1,49 +1,41 @@
 ---
 name: Bug report
-about: Report a Faithful Remaster problem
+about: Report a reproducible Faithful Remaster problem
 title: "[Bug]: "
 labels: bug
 assignees: ''
 ---
 
-## Version
+## Build and installation
 
-Faithful Remaster version: v11.10.25
+- Exact version shown in the app title:
+- Windows ZIP / source checkout:
+- Sanitized EXE or shortcut target (if relevant):
+- Windows version:
 
-## What happened?
+## What happened / expected result
 
-Describe the issue clearly.
+Describe the problem and what you expected.
 
-## What did you expect?
+## Processing context
 
-Describe the expected behavior.
+- Emulator/version and game ID:
+- Selected workflow and effective size-routing workflow:
+- Original dimensions and requested output size:
+- Opaque / cutout / continuous opacity / effect / lettering:
+- Backend type and ComfyUI version:
+- Error text and relevant route lines:
 
-## Emulator / backend
-
-- Emulator:
-- Game:
-- Backend: Local ComfyUI / Remote ComfyUI / External command
-- ComfyUI URL if relevant:
-
-## Steps to reproduce
+## Reproduction
 
 1.
 2.
 3.
 
-## Screenshots or logs
+Does it happen after Refresh comparison, Recreate selected, a cache replay, or Start Watching?
 
-Attach screenshots and relevant monitor/log text if possible.
+## Evidence
 
-## Folder layout
-
-Please include sanitized paths:
-
-```text
-Dump folder:
-Load/replacement folder:
-```
-
-## Notes
-
-Mention whether the issue involves Alpha, EFB/cutscene textures, Batch Queue, Skip, Previous, or Texture Manager filters.
+Attach relevant screenshots or a small synthetic/shareable example. Remove personal
+paths, credentials and unrelated log content. Do not attach ROMs, ISOs, copyrighted
+texture packs or commercial model files. Keep original dumps and game outputs separate.

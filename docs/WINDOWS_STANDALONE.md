@@ -1,9 +1,9 @@
-# Standalone Windows distribution (11.10.93)
+# Standalone Windows distribution — current build
 
-The previous v11.10.92 ZIP included an EXE launcher which searched for an installed
-Python interpreter. It could fail with "Python was not found" despite the Python
-source passing automated tests. The release has been replaced by a complete
-standalone bundle in v11.10.93.
+Use the current [Windows ZIP](https://github.com/EmuDenXR/Faithful-Remaster/releases/latest),
+v11.10.95 or later. v11.10.92 contained a Python-dependent launcher; v11.10.93
+introduced the standalone runtime; v11.10.95 also fixes missing SSL support data
+that could cause false Offline/Errno 2 results.
 
 Download the Windows ZIP, extract the entire folder and run Faithful Remaster.exe.
 Python 3.12, Tcl/Tk, Pillow and the app modules are bundled. Do not copy the EXE
@@ -36,6 +36,12 @@ The real GUI is constructed, its Win32/header/window icons are checked, all thre
 workflow profiles are validated and module-relative alpha/baseline files are loaded.
 The report verifies frozen execution and that Tk/Pillow extensions load from the
 extracted release directory, not a development runtime.
+
+TLS context creation is checked with certificate/hostname verification enabled.
+To exercise a real available test API, also set `FAITHFUL_SMOKE_COMFY_URL` and
+`FAITHFUL_SMOKE_COMFY_ROUNDTRIP=1` before running the ZIP check; it uploads a small
+synthetic image, submits a built-in Scale/Save graph, polls and downloads its result.
+[Network validation details](FROZEN_BACKEND_CONNECTIVITY.md).
 
 This catches the packaging gap that source-only tests missed. It is not a clean
 Windows VM test or a guarantee about every Windows installation. Model inference,

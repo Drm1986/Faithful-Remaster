@@ -1,3 +1,5 @@
+> **Archived development / experiment note.** This describes an earlier build or experiment and can contain superseded model, alpha, resolution or setup instructions. For the current release use the [documentation index](README.md). Private validation paths/scripts and test images mentioned below are not part of the public download.
+
 # Fruitful material blend in Material Synthesis Lab
 
 For direct live workflow selection without the Lab, use [Custom size routing](CUSTOM_SIZE_ROUTING.md). That later feature also supersedes the earlier processed-alpha policy with original alpha in all production workflows.

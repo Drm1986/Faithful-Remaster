@@ -1,3 +1,5 @@
+> **Archived development / experiment note.** This describes an earlier build or experiment and can contain superseded model, alpha, resolution or setup instructions. For the current release use the [documentation index](README.md). Private validation paths/scripts and test images mentioned below are not part of the public download.
+
 # Clean Heart / Strong Believer / Retro Recovery — actual Conker comparison
 
 Ten original Conker textures were compared at native 4x: grass, coin, Nintendo logo, eye, wood, masonry, water, cartoon artwork, colored UI and flame. **32 real ComfyUI jobs completed without errors.** Clean Heart and Strong Believer used their bundled common seed `531012038478315`, checkpoint, ControlNet, sampling settings and shaders. Retro Recovery used direct UltraSharpV2 and has no random seed. Identical source opacity was attached at final dimensions in every case, to isolate RGB appearance. Source hashes stayed unchanged and no game output was written.

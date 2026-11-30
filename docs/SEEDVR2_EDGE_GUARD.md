@@ -1,3 +1,5 @@
+> **Archived development / experiment note.** This describes an earlier build or experiment and can contain superseded model, alpha, resolution or setup instructions. For the current release use the [documentation index](README.md). Private validation paths/scripts and test images mentioned below are not part of the public download.
+
 # SeedVR2 edge protection: native ComfyUI graphs
 
 This addition preserves selected **baseline** pixels instead of assuming a generative restorer will keep texture boundaries unchanged. It uses existing ComfyUI nodes; no new custom-node installation is needed. These are standalone experiments, not an automatic Faithful Remaster replacement route.

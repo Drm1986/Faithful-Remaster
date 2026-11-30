@@ -1,46 +1,35 @@
-# Shared Separate Alpha (11.10.91-dev)
+# Transparency and Separate Alpha — current behavior
 
-Clean Heart and Strong Believer previously restored the original alpha mask after
-RGB recovery, bypassing the Separate Alpha graph. Fruitful already used that graph.
-All three modes now enable it for eligible cutouts. No extra UI switch is needed.
-Restart Faithful Remaster and Refresh comparison; old cache entries use a different
-route fingerprint and cannot hide the new behavior. Existing installed game outputs
-are unchanged unless explicitly recreated/processed under the user's overwrite policy.
+Clean Heart, Strong Believer and Fruitful Seed automatically use the existing
+`Faithful_Alpha_Workflow_API.json` for eligible cutouts. It processes original
+opacity with `4x-UltraSharpV2.safetensors` and attaches the mask to RGB recovery.
+No extra legacy alpha checkbox or inversion setting is required.
 
-The runtime adapter in `separate_alpha_workflow.py` clones the exact nodes/settings
-from `workflows/Faithful_Alpha_Workflow_API.json`, using 4x-UltraSharpV2 on original
-opacity. Its mask is attached to the existing RGB route, with only the Comfy
-inverse-mask conversion needed for JoinImageWithAlpha. Cutout RGB still uses the
-same learned-SR route as before; this change does not introduce diffusion on it.
-Normal opaque jobs skip alpha inference. Source-detail recovery can repair RGB
-without replacing the processed alpha. Final 6x/8x/2K/4K sizing retains the mask.
-
-Explicit effects/glows and continuous opacity keep original-alpha protection.
-Protected lettering/stencils and thin-texel recovery retain their specialized
-contracts. External-command backends retain source alpha; the shared Comfy graph
-cannot be presumed available there. Invalid/flat/inverted/unrelated processed
-masks are rejected before overwriting an existing replacement.
-
-## Verification
-
-`python -m unittest discover -s tests -p 'test_*.py'`
-
-`python tools/validate_clean_strong_alpha.py` runs real inference on private copies
-of the supplied CONKER BFD#71E72D4C#0#2_all.png against local ComfyUI port 8188.
-Actual source size is **32x55**, with binary cutout opacity. Both modes passed:
-
-| Policy | Actual output | Alpha/cache |
+| Input / route | RGB behavior | Opacity behavior |
 | --- | --- | --- |
-| Native 4x | 128x220 | Processed mask retained; identical cache replay |
-| 8x | 256x440 | Processed mask retained; identical cache replay |
+| Opaque surface | Selected RGB route | Opaque; alpha inference can be skipped |
+| Eligible binary/antialiased cutout | Existing mode-specific RGB recovery | Existing Separate Alpha mask, validated and retained |
+| Nonuniform-color continuous-alpha texture | RGB recovery can run independently | Original continuous alpha at final size |
+| Explicit/detected effect or glow | Protected recovery | Original opacity |
+| Flat-color continuous-alpha effect in Clean | Protected recovery | Original opacity |
+| Recognized white-opacity lettering in Strong/Fruitful | Alpha-defined RGB reconstruction; no diffusion glyph redraw | Processed mask with straight/premultiplied color convention |
+| Protected thin recovery or explicit source-alpha route | Specialized safeguard | Source contract |
 
-Both native comparison previews passed too. Masks differ from plain original-mask
-resizing; original dump/game SHA256 remained unchanged. Visual inspection of
-`validation/local-only/seedvr2-integration/clean-strong-alpha/comparison.png` showed
-smoothed cutout outlines rather than the previous blocky source-mask boundaries.
-The lower atlas strip still contains ambiguous fine content; smoother edges do
-not establish recovered semantic detail. No in-game/VR validation was performed.
+The rules depend on pixel data and selected material/route, not hardcoded game
+filenames. A soft alpha channel alone does not mean the RGB must be resized only.
+The existing effect detectors and explicit **Effect / Glow** classification still
+protect appropriate inputs. External-command backends keep source-alpha behavior;
+they cannot be assumed to run the shared ComfyUI graph.
 
-Reports and logs are under
-`validation/local-only/seedvr2-integration/clean-strong-alpha/` and
-`validation/local-only/all-separate-alpha-tests.log`.
+Processed masks survive final 6x/8x/2K/4K sizing, saving, Compare and cache replay.
+Flat/inverted/unrelated masks are rejected before replacing a previous output.
+This is a coverage/shape floor, not proof of perfect edge quality. Continuous
+source alpha is retained independently; it is not hardened into a binary mask.
+
+Workflow/route/alpha content fingerprints distinguish old previews and cached
+outputs. Refresh comparison after an upgrade; recreate existing game outputs
+deliberately. Changes do not bulk-replace a pack automatically.
+
+[General routing correction](GENERAL_RECOVERY_ROUTING.md)
+ · [Output sizes](OUTPUT_SCALES.md)
+ · [Troubleshooting](troubleshooting.md)

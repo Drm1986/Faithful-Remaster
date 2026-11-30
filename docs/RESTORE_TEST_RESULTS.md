@@ -1,3 +1,5 @@
+> **Archived development / experiment note.** This describes an earlier build or experiment and can contain superseded model, alpha, resolution or setup instructions. For the current release use the [documentation index](README.md). Private validation paths/scripts and test images mentioned below are not part of the public download.
+
 # Validation results - 28 October 2026
 
 Implementation build: **11.10.81-dev**, based on the local v11.10.80 source package. No Git history or upstream remote was present in the selected workspace. Installed application copies were preserved.

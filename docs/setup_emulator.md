@@ -1,12 +1,4 @@
 # Emulator setup
 
-Faithful Remaster needs an input dump folder and an output replacement folder.
-
-For Dolphin:
-
-```text
-Dump/Textures/<GAME_ID>
-Load/Textures/<GAME_ID>
-```
-
-Enable texture dumping and custom texture loading.
+The consolidated guide is [Emulator folders and mapping](setup_emulators.md).
+This compatibility page is retained for existing links.

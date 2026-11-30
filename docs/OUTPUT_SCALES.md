@@ -1,13 +1,50 @@
-# 6x and 8x output modes
+# Output resolution — all three built-in modes
 
-Restart the app and select **Dashboard → Output resolution → 6x / 8x**, then **Save Profile**. Both choices are available for Clean Heart, Strong Believer and Fruitful Seed, including when Custom routing selects a different profile for small originals. They are saved as profile resolution settings. Existing per-texture resolution overrides retain priority and can also store these scale policies.
+Choose **Dashboard → Output resolution** and **Save Profile**. Per-texture
+resolution overrides in Texture Manager take priority over the game-wide setting.
+Main/fallback size routing chooses a workflow; output resolution is a separate
+policy applied to that chosen route.
 
-These are exact multiples of the original source dimensions: 32x64 becomes 192x384 at 6x, or 256x512 at 8x. Filename and aspect ratio are retained. The normal workflow still runs at native 4x; for ordinary materials, its output receives an additional learned 4x SR pass, then is reduced to the requested 6x/8x dimensions. No new native 6x or 8x model is claimed. A higher pixel count does not guarantee better texture detail or in-game appearance.
+| Selection | Behavior | Example from a 32x64 original |
+| --- | --- | --- |
+| Workflow native (4x) | Native workflow size | 128x256 |
+| 6x | Exact original-source multiple | 192x384 |
+| 8x | Exact original-source multiple | 256x512 |
+| 2K | Extend the long edge toward 2048, preserving aspect | 1024x2048 |
+| 4K | Long edge toward 4096, subject to the source-size gate | 2048x4096 when eligible |
 
-Original alpha is reconstructed at the final dimensions under the same binary/soft mask contract. Effects and white stencils retain their protected handling; they are intentionally resized with original opacity rather than redrawn. White/premultiplied stencil RGB is revalidated at the final scale. Memory budget and source-detail checks remain in force. A requested learned SR failure or excessive intermediate size refuses replacement rather than saving a silent resize-only fallback. Intermediate memory is based on the extra model's 4x pass, not just the smaller requested final output. External command backends cannot silently ignore these modes; the app reports that ComfyUI is required.
+Fruitful supports **all five choices**, including 2K/4K. Normal material routes
+generate native 4x, then use the existing learned 4x SR stage and final resizing
+when a larger target is requested. No native 6x/8x model or recovered detail at
+every 2K/4K pixel is implied. Absolute targets do not shrink an already larger
+native output, so 2K/4K are not universal maximum-size clamps.
 
-Fruitful continues to default to native 4x. Its selector now permits native 4x, 6x and 8x; legacy absolute 2K/4K requests still fall back to native as before. Compare modes continues to render each workflow at native 4x for a controlled comparison, independently of production size routing and output enlargement. Previously generated game files are not changed until explicitly recreated.
+## 4K gate and memory
 
-Validation: `python -m unittest discover -s tests -q`. Tests cover both aspect orientations, exact scale targets, settings/override persistence, real Tk selection, all three real Worker routes with mocked inference, source-alpha preservation, protected white stencils and unsupported-backend refusal.
+Profile-wide 4K checks the shortest original edge against **4K min short edge**.
+The current default is 128 source pixels; saved profiles may have a different
+value. Ineligible originals are capped at a 2K long-edge target. Texture Manager's
+**Recreate selected at 4K (force)** is an explicit per-texture override of that
+gate. The existing memory/SR safeguards still apply.
 
-Real ComfyUI: Fruitful Seed processed the supplied 32x64 Conker wood/metal source to **192x384** and **256x512**. Both runs completed native inference plus learned SR; both replayed byte-identically from isolated caches. Alpha matched the original resized contract and original/game hashes were unchanged. Evidence: `validation/local-only/size-routing/df403933ea554aef8bede488af46c1a4/report.json`. Repeat with `python validation/run_size_routing.py --scales` when ComfyUI is idle. These scripts use machine-specific paths and private output copies. Clean/Strong new-scale GPU executions and gameplay/VR appearance were not separately validated in this change; their execution/alpha contracts were checked through the mocked Worker tests.
+The extra learned pass has its own intermediate pixel budget. A 4x pass on a
+256x256 intermediate needs a 1024x1024 result even when the final request is only
+512x512. Failed requested SR or an excessive intermediate budget refuses an
+ordinary replacement rather than reporting a silent resize-only success.
+
+## Alpha and protected routes
+
+Eligible cutouts retain the processed Separate Alpha mask at final size.
+Continuous opacity retains source alpha independently of RGB recovery. Recognized
+white stencils keep their processed-mask/color convention; protected effects and
+thin-source recovery can intentionally retain/rescale source information.
+[Transparency rules](SHARED_SEPARATE_ALPHA.md).
+
+6x/8x require the ComfyUI learned-SR backend; external-command backends do not
+silently acquire that stage. Custom/external workflows must respect their declared
+output scale and actual dimensions.
+
+**Compare modes uses native 4x for controlled comparison**, independently of
+production resolution and live size diversion. Selecting a new profile target
+does not regenerate existing game files. Use Recreate selected deliberately and
+inspect the effective route/resolution in logs before a batch.

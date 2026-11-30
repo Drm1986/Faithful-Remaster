@@ -1,3 +1,5 @@
+> **Archived development / experiment note.** This describes an earlier build or experiment and can contain superseded model, alpha, resolution or setup instructions. For the current release use the [documentation index](README.md). Private validation paths/scripts and test images mentioned below are not part of the public download.
+
 # Clean Heart memory failure and misleading resize fallback
 
 The reported local ComfyUI history entry `0996901d-e08b-4805-87fa-8798ed7c7a1c` failed at GLSL shader `15:26`: NumPy could not allocate a float32 RGBA array of 8192x8192 (1GiB for that array alone). This is host-memory allocation, not evidence that GPU VRAM alone was exhausted.

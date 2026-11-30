@@ -31,6 +31,10 @@ A Windows workspace for live emulator texture replacement. Watch an emulator's d
 - **Texture Manager refresh:** preserve selection and scroll position during live updates; compare and recreate selected textures.
 - **Safeguards:** protected effects, lettering and tiny strips; explicit SR failures instead of silent resize-only success; experimental Material Lab previews with a Quality Gate.
 
+## Documentation
+
+Start with the [maintained documentation index](docs/README.md): installation, exact models/nodes, emulator folders, routing, alpha, output sizes and troubleshooting. Older experiment notes are [archived](docs/archive/README.md). Online guides can be corrected after a release; files inside an existing ZIP remain that release's snapshot.
+
 ## Choose a profile
 
 | Profile | Intended use |

@@ -1,3 +1,5 @@
+> **Archived development / experiment note.** This describes an earlier build or experiment and can contain superseded model, alpha, resolution or setup instructions. For the current release use the [documentation index](README.md). Private validation paths/scripts and test images mentioned below are not part of the public download.
+
 # Strong Believer clarity recovery — 11.10.88-dev
 
 Launch **Run Faithful Remaster.cmd**, select **Strong Believer** in the game profile, save it, and use **Recreate selected textures** for the old outputs. An older running instance must be closed first. The active profile is not silently switched; the saved profile inspected during development was still Fruitful Seed. No new profile or tuning panel was added. Choose the game you intend to test before recreating.

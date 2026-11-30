@@ -1,3 +1,5 @@
+> **Archived development / experiment note.** This describes an earlier build or experiment and can contain superseded model, alpha, resolution or setup instructions. For the current release use the [documentation index](README.md). Private validation paths/scripts and test images mentioned below are not part of the public download.
+
 # Plain SeedVR2 + existing Separate Alpha workflow
 
 This experiment follows the requested old arrangement: SeedVR2 produces appearance without contour/edge cleanup; the original texture separately enters the existing Alpha API; its processed opacity is attached to the unchanged SeedVR2 RGB.

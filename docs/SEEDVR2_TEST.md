@@ -1,3 +1,5 @@
+> **Archived development / experiment note.** This describes an earlier build or experiment and can contain superseded model, alpha, resolution or setup instructions. For the current release use the [documentation index](README.md). Private validation paths/scripts and test images mentioned below are not part of the public download.
+
 # Native SeedVR2 3B INT8 test - 28 October 2026
 
 The user installed `seedvr2_3b_int8_convrot.safetensors` (3,458,259,704 bytes) and `seedvr2_ema_vae_fp16.safetensors` (501,324,814 bytes). Local ComfyUI advertised both files and completed the native-node workflow. No custom nodes were installed by this test.

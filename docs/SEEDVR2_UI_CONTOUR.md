@@ -1,3 +1,5 @@
+> **Archived development / experiment note.** This describes an earlier build or experiment and can contain superseded model, alpha, resolution or setup instructions. For the current release use the [documentation index](README.md). Private validation paths/scripts and test images mentioned below are not part of the public download.
+
 # SeedVR2 UI contour cleanup: Mario 64 star
 
 This is a source-silhouette cleanup block for **binary-alpha UI icons / cutout sprites**. It is distinct from preserving the outer frame of a tiling texture. It is not for soft-alpha flames, smoke or luminance glows, and it does not change the normal live tool's source-alpha contract.

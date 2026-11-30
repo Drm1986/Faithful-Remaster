@@ -1,3 +1,5 @@
+> **Archived development / experiment note.** This describes an earlier build or experiment and can contain superseded model, alpha, resolution or setup instructions. For the current release use the [documentation index](README.md). Private validation paths/scripts and test images mentioned below are not part of the public download.
+
 # Restore / Enhance comparison (11.10.81-dev)
 
 Open Texture Manager, select one opaque surface dump and open **Material Synthesis Lab** from its context menu. An existing replacement is required for the baseline.

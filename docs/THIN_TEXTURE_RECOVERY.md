@@ -1,3 +1,5 @@
+> **Archived development / experiment note.** This describes an earlier build or experiment and can contain superseded model, alpha, resolution or setup instructions. For the current release use the [documentation index](README.md). Private validation paths/scripts and test images mentioned below are not part of the public download.
+
 # Conker grass detail loss — 11.10.85-dev
 
 The supplied original `CONKER BFD#12866657#2#1#4FD5E9D1_ciByRGBA.png` is **32×12**, with binary alpha and dense visible grass texels. The current game replacement was 128×48: SeedVR2 replaced the grass interior with a smooth green surface. Its alpha broadly followed the silhouette, so alpha coverage checks alone accepted it. The old N64 strip detector required aspect 20:1; this image is only 2.67:1.

@@ -1,3 +1,5 @@
+> **Archived development / experiment note.** This describes an earlier build or experiment and can contain superseded model, alpha, resolution or setup instructions. For the current release use the [documentation index](README.md). Private validation paths/scripts and test images mentioned below are not part of the public download.
+
 # Texture Manager refresh — 11.10.87-dev
 
 The list was deleted and reinserted in 350-row batches on each refresh, while the path/index map was already replaced. A new refresh or user selection could arrive during that partial rebuild. Selection recovery then worked from incomplete rows and could select the first texture. It also called `see()` on the selection, moving the viewport, and unnecessarily reloaded full-resolution previews. Repeated forced Refresh clicks could launch overlapping directory scans. Synchronous full garbage collection added another possible UI pause.

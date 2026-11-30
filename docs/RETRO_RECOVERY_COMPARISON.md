@@ -1,3 +1,5 @@
+> **Archived development / experiment note.** This describes an earlier build or experiment and can contain superseded model, alpha, resolution or setup instructions. For the current release use the [documentation index](README.md). Private validation paths/scripts and test images mentioned below are not part of the public download.
+
 # Retro Recovery: tiny and old-game texture workflow study
 
 Follow-up: [comparison against actual Clean Heart and Strong Believer](RECOVERY_MODES_COMPARISON.md) confirms Retro is close to Strong Believer; it is not established as a major upgrade over the existing profiles. The study below compared base RGB models and SeedVR2 only.
